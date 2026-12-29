@@ -18,6 +18,10 @@ deiner Bibliothek steht wirklich im Laden, der Raum wächst mit der Sammlung.
 - **Mehrere Läden**: Jeder Plex-Server ist ein eigener Laden mit eigenen Leuten und eigenem
   Wunschbrett. Auswahl nach dem Anmelden und jederzeit über „Läden“ (entfällt, wenn
   `PLEX_SERVER_URL` gesetzt ist)
+- **Kino**: eigener Saal mit Leinwand und Sesseln, in dem alle gemeinsam Trailer schauen
+- **Filmquiz** am Automaten: verpixelte Cover aus der Bibliothek erraten, Bestenliste je Laden
+- **Thema der Woche**: ein Regal, das jede Woche automatisch wechselt
+- **Unfug**: Popcorn werfen, eine Ladenkatze, ein Vorhang und täglich ein verstecktes goldenes Ticket
 - **Wunschbrett „Gesucht“** neben der Kasse: fehlende Titel anfragen, alle sehen die Liste.
   Sobald ein Titel in der Bibliothek ist, fällt er von selbst vom Brett
 - **Trailer auf dem Röhrenfernseher** über der Kasse, sofern Plex zu den Filmen welche hat.
@@ -42,6 +46,7 @@ deiner Bibliothek steht wirklich im Laden, der Raum wächst mit der Sammlung.
 | `X` oder Rechtsklick | boxen (fünf Treffer in acht Sekunden sind ein K. o.) |
 | `Q` / `T` | winken / auf die anvisierte Hülle zeigen |
 | `U` | Fernseher stumm / Ton an (auch Rechtsklick auf den Fernseher) |
+| `R` (ohne Hülle) | Popcorn werfen |
 | `G` | zu dem Film gehen, auf den jemand zeigt |
 | `P` / `B` | wer ist im Laden / Wunschbrett |
 | `N` / `V` | Ton / Vollbild an und aus |
@@ -110,6 +115,7 @@ der Server-Discovery funktioniert meist auch mit gültigem Zertifikat.
   - `sessions.json` – angemeldete Sitzungen (Token werden hier serverseitig gehalten,
     nie an den Browser gegeben; der Browser bekommt nur ein `sid`-Cookie)
 
+  - `game.json` – Bestenliste und goldenes Ticket
   - `wishes.json` – Wünsche am Brett „Gesucht“ mit Plex-Namen
 
 Löschen von `./data/sessions.json` meldet alle wieder ab.

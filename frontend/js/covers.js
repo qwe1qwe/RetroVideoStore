@@ -48,10 +48,11 @@ export class Covers {
   }
   setBays(bays) {
     this.bays = bays;
-    const total = bays.reduce((n, b) => n + b.items.length, 0);
+    // Sonderregale koennen sich spaeter noch fuellen (Merkliste)
+    const total = bays.reduce((n, b) => n + (b.feature ? PER_BAY : b.items.length), 0);
     const box = new THREE.BoxGeometry(COVER_W, COVER_H, COVER_T);
     // Vorderseite weglassen, die zeichnet das Cover
-    this.cases = new THREE.InstancedMesh(box, new THREE.MeshLambertMaterial({ color: 0x23242c }), total + 400);
+    this.cases = new THREE.InstancedMesh(box, new THREE.MeshLambertMaterial({ color: 0x23242c }), total + 50);
     this.cases.frustumCulled = false;
     this.cases.count = 0;
     this.scene.add(this.cases);

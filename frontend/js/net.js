@@ -12,6 +12,7 @@ export class Net {
     ws.onopen = () => { this.wait = 1000; this.sent = ''; };
     ws.onmessage = (e) => {
       const m = JSON.parse(e.data);
+      if (m.t === 'ticket' || m.t.startsWith('quiz')) { this.hooks.onGame(m); return; }
       if (m.t === 'tv') { this.hooks.onTv(m); return; }
       if (m.t === 'punch') { this.hooks.onPunch(m, this.peers.get(m.id), this.peers.get(m.to)); return; }
       if (m.t === 'hello') {
@@ -25,6 +26,7 @@ export class Net {
         if (!p) return;
         if (m.t === 'pos') { p.pos = m.pos; this.hooks.onPos(p); }
         else if (m.t === 'leave') { this.peers.delete(m.id); this.hooks.onLeave(p); }
+        else if (m.t === 'pop') this.hooks.onPop(p);
         else if (m.t === 'wave') this.hooks.onWave(p);
         else if (m.t === 'point') this.hooks.onPoint(p, m.k);
       }
@@ -52,7 +54,7 @@ export class Net {
   position(now, c, held) {
     if (now < this.nextSend) return;
     this.nextSend = now + 100;
-    const m = JSON.stringify({ t: 'pos', x: +c.x.toFixed(2), z: +c.z.toFixed(2), y: +c.yaw.toFixed(2), p: +c.pitch.toFixed(2), e: +c.eye.toFixed(2), l: +c.lift.toFixed(2), h: held || null });
+    const m = JSON.stringify({ t: 'pos', x: +c.x.toFixed(2), z: +c.z.toFixed(2), y: +c.yaw.toFixed(2), p: +c.pitch.toFixed(2), e: +c.eye.toFixed(2), l: +c.lift.toFixed(2), s: c.seat ? 1 : 0, h: held || null });
     if (m === this.sent || this.ws?.readyState !== 1) return;
     this.sent = m;
     this.ws.send(m);

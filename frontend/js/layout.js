@@ -17,6 +17,8 @@ export const DEPT = {
   show: { name: 'Serien', bg: '#b3182d', fg: '#ffffff' },
   watchlist: { name: 'Merkliste', bg: '#ffd21f', fg: '#0b2a75' },
   fresh: { name: 'Neu eingetroffen', bg: '#e8481c', fg: '#ffffff' },
+  theme: { name: 'Thema der Woche', bg: '#6b2fa0', fg: '#ffffff' },
+  lager: { name: 'Hinterzimmer', bg: '#3b2f1e', fg: '#ffd21f' },
   best: { name: 'Bestbewertet', bg: '#0b7a5b', fg: '#ffffff' },
 };
 
@@ -50,6 +52,31 @@ function groupByGenre(items) {
   return [...groups.entries()]
     .sort((a, b) => (a[0] === 'Weitere') - (b[0] === 'Weitere') || collator.compare(a[0], b[0]))
     .map(([title, list]) => ({ title, list: list.sort((a, b) => collator.compare(sortKey(a), sortKey(b))) }));
+}
+
+// Thema der Woche: haengt nur von Kalenderwoche und Bibliothek ab, also fuer alle gleich
+const decade = (a) => (i) => i.year >= a && i.year < a + 10;
+const minutes = (i) => (i.type === 'movie' && i.duration ? i.duration / 60000 : null);
+const THEMES = [
+  ['Unter 90 Minuten', (i) => minutes(i) > 40 && minutes(i) < 90],
+  ['Die 80er', decade(1980)], ['Die 90er', decade(1990)], ['Die 2000er', decade(2000)],
+  ['Klassiker vor 1970', (i) => i.year && i.year < 1970],
+  ['Ein Wort genügt', (i) => i.type === 'movie' && /^[^\s\d]{3,}$/.test(i.title || '')],
+  ['Über 2½ Stunden', (i) => minutes(i) > 150],
+  ['Zahl im Titel', (i) => /\d/.test(i.title || '')],
+  ['Kritikerlieblinge', (i) => i.rating >= 8.3],
+  ['Vor 25 Jahren', (i, y) => i.year === y - 25],
+  ['Fortsetzungen', (i) => i.type === 'movie' && /\b([2-9]|II|III|IV|V|VI)\b/.test(i.title || '')],
+  ['Trash oder Kult?', (i) => i.rating > 0 && i.rating < 5.5],
+];
+export function weekTheme(items, now = Date.now()) {
+  const week = Math.floor((now / 864e5 + 3) / 7), year = new Date(now).getFullYear();
+  const fit = THEMES.map(([title, test]) => ({ title, list: items.filter((i) => test(i, year)) })).filter((t) => t.list.length >= 8);
+  if (!fit.length) return null;
+  const t = fit[week % fit.length];
+  let seed = (week * 48271) % 2147483646 + 1;
+  const list = t.list.map((i) => [(seed = (seed * 16807) % 2147483647), i]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+  return { title: t.title, list: list.slice(0, PER_BAY * 3) };
 }
 
 export function planStore(items, watchlist) {
@@ -130,7 +157,7 @@ export function planStore(items, watchlist) {
   // Westwand: Merkliste. Ein paar Regale Reserve, damit Neues Platz hat.
   const wlMax = Math.floor(3 - room.z0 - 1);
   const wlBays = [];
-  for (let i = 0; i < Math.min(wlFrames, wlMax * 2 - 3); i++) {
+  for (let i = 0; i < Math.min(wlFrames, wlMax * 2 - 7); i++) {
     // Linke Wand von vorn nach hinten, lange Listen gehen rechts weiter
     const right = i >= wlMax;
     const b = { items: [], title: 'Meine Merkliste', dept: 'watchlist', range: '', x: right ? x1 : x0, z: right ? 3 - wlMax + (i - wlMax) + 0.5 : 3 - i - 0.5, rot: right ? -Math.PI / 2 : Math.PI / 2, feature: true };
@@ -138,6 +165,31 @@ export function planStore(items, watchlist) {
     wlBays.push(b);
   }
   fillWatchlist(wlBays, watchlist);
+
+  // Themenregal an der rechten Wand hinter dem Wunschbrett
+  const theme = weekTheme(items);
+  if (theme) for (let i = 0; i < 3; i++) {
+    bays.push({ items: theme.list.slice(i * PER_BAY, (i + 1) * PER_BAY), title: theme.title, dept: 'theme', range: '', x: x1, z: -3.3 + i + 0.5, rot: -Math.PI / 2, feature: true });
+  }
+  // Kino und Hinterzimmer liegen weit hinter dem Laden, Tueren fuehren per Blende dorthin
+  const kr = { x0: mid - 4.8, x1: mid + 4.8, z0: room.z0 - 27, z1: room.z0 - 14 };
+  const rows = [0, 1, 2, 3, 4].map((i) => kr.z0 + 5 + i * 1.35);
+  const kino = {
+    room: kr, rows, seats: rows.flatMap((z) => [-3.0, -2.36, -1.72, -1.08, 1.08, 1.72, 2.36, 3.0].map((x) => ({ x: mid + x, z }))),
+    door: { x: x0 + 1.4, z: room.z0, ry: 0 }, spawn: { x: mid, z: kr.z1 - 1.3, yaw: 0 },
+    exit: { x: mid, z: kr.z1, ry: Math.PI }, back: { x: x0 + 1.4, z: room.z0 + 1.5, yaw: Math.PI },
+  };
+  const lr = { x0: mid - 2.6, x1: mid + 2.6, z0: room.z0 - 42, z1: room.z0 - 37.6 };
+  const lager = {
+    room: lr, door: { x: x1 - 1.4, z: room.z0, ry: 0 }, spawn: { x: mid, z: lr.z1 - 1.3, yaw: 0 },
+    exit: { x: mid, z: lr.z1, ry: Math.PI }, back: { x: x1 - 1.4, z: room.z0 + 1.5, yaw: Math.PI },
+  };
+  // Vergessene Schaetze: lange da und nie angesehen
+  const forgotten = items.filter((i) => !i.watched && i.addedAt).sort((a, b) => a.addedAt - b.addedAt).slice(0, 4 * PER_BAY);
+  for (let i = 0; i < 4; i++) {
+    bays.push({ items: forgotten.slice(i * PER_BAY, (i + 1) * PER_BAY), title: 'Nie angesehen', dept: 'lager', range: '', x: mid - 2 + i + 0.5, z: lr.z0, rot: 0, feature: true, annex: true });
+  }
+  const arcade = { x: x0 + 5.3, z: LOBBY - 0.75 };
 
   // Gaenge mit Genre-Schildern
   for (let i = 0; i <= gondolas.length; i++) {
@@ -163,8 +215,15 @@ export function planStore(items, watchlist) {
   for (const b of wlBays) colliders.push(b.x === x0 ? [x0, x0 + BAY_D, b.z - 0.5, b.z + 0.5] : [x1 - BAY_D, x1, b.z - 0.5, b.z + 0.5]);
   if (items.length) colliders.push([mid - wallN - 0.6, mid + wallN + 0.6, room.z0, room.z0 + BAY_D]);
 
+  if (theme) colliders.push([x1 - BAY_D, x1, -3.3, -0.3]);
+  colliders.push([mid - 2, mid + 2, lr.z0, lr.z0 + BAY_D]);
+  colliders.push([arcade.x - 0.42, arcade.x + 0.42, arcade.z - 0.36, arcade.z + 0.36]);
+  colliders.push([lr.x0, lr.x0 + 0.85, lr.z1 - 1.95, lr.z1 - 0.6], [lr.x1 - 0.85, lr.x1, lr.z1 - 1.8, lr.z1 - 0.5]);
+  for (const z of rows) for (const s of [-1, 1]) colliders.push([mid + (s < 0 ? -3.32 : 0.76), mid + (s < 0 ? -0.76 : 3.32), z - 0.24, z + 0.27, 0.98]);
+  colliders.push([kr.x0 + 1, kr.x1 - 1, kr.z0, kr.z0 + 1.1, 0.35]);
   const spawnAisle = aisles.length ? aisles.reduce((a, b) => (Math.abs(b.x - mid) < Math.abs(a.x - mid) ? b : a)).x : mid;
   return {
+    theme, kino, lager, arcade, zones: [room, kr, lr],
     bays, wlBays, gondolas, aisles, room, counter, colliders, depts, side,
     spawn: { x: spawnAisle, z: LOBBY - 1.6, yaw: 0 },
     totals: { movie: items.filter((i) => i.type === 'movie').length, show: items.filter((i) => i.type === 'show').length },

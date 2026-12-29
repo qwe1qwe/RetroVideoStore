@@ -48,6 +48,7 @@
     <button data-do="duck">Ducken</button>
     <button data-do="mute">Ton TV</button>
     <button data-do="punch">Boxen</button>
+    <button data-do="pop">Popcorn</button>
     <button data-do="wave" class="social">Winken</button>
     <button data-do="point" class="social">Zeigen</button>
   </div>
@@ -55,7 +56,7 @@
     <div><dt>Linker Stick</dt><dd>laufen, mit LT schneller</dd></div><div><dt>Rechter Stick</dt><dd>umsehen</dd></div>
     <div><dt>A</dt><dd>nehmen, umdrehen</dd></div><div><dt>B</dt><dd>ducken, zurück</dd></div>
     <div><dt>X</dt><dd>springen, Merkliste</dd></div><div><dt>Y</dt><dd>Ladenplan</dd></div>
-    <div><dt>RT</dt><dd>boxen</dd></div><div><dt>LB / RB</dt><dd>winken / zeigen</dd></div>
+    <div><dt>RT</dt><dd>boxen</dd></div><div><dt>LB / RB</dt><dd>winken / zeigen, R3 Popcorn</dd></div>
     <div><dt>Steuerkreuz</dt><dd>Plan, Merkliste, Leute, Gesucht</dd></div><div><dt>Start</dt><dd>diese Hilfe</dd></div>
   </dl>
   <button id="resume" class="resume" hidden>
@@ -94,6 +95,20 @@
       <ul id="wish-hits" class="wishes"></ul>
       <h3>Am Brett</h3>
       <ul id="wishes" class="wishes"></ul>
+    </div>
+    <div id="p-quiz" hidden>
+      <div class="head"><h2>Filmquiz</h2><button class="btn close">Schließen</button></div>
+      <div class="quiz">
+        <img id="quiz-img" class="raw" alt="Verpixeltes Filmcover" />
+        <div>
+          <p id="quiz-info" role="status"></p>
+          <div id="quiz-bar"><i></i></div>
+          <div id="quiz-options"></div>
+          <p class="meta">Je früher du richtig liegst, desto mehr Punkte. Wer falsch rät, setzt die Runde aus.</p>
+        </div>
+      </div>
+      <h3>Bestenliste</h3>
+      <ol id="quiz-scores"></ol>
     </div>
     <div id="p-servers" hidden>
       <div class="head"><h2>Läden</h2><button class="btn close">Schließen</button></div>

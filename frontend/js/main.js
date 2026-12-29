@@ -40,6 +40,10 @@ function makeStore() {
       onTake: (item) => { sound.take(); showDetail(item); },
       // Liefert true, wenn eine Verbindung besteht und der Server uebernimmt
       onTv: (m) => { if (net?.ws?.readyState !== 1) return false; if (m) net.send(m); return true; },
+      onDoor: (to) => travel(to),
+      onQuiz: () => openPanel('quiz'),
+      onPet: () => sound.purr(),
+      onTicket: (day) => net.send({ t: 'ticket', day }),
       onBoard: () => openPanel('wishes'),
       onFrame: (c) => {
         if (!S.inside) return;
@@ -209,6 +213,8 @@ function openPanel(name) {
   $('#p-people').hidden = name !== 'people';
   $('#p-wishes').hidden = name !== 'wishes';
   $('#p-servers').hidden = name !== 'servers';
+  $('#p-quiz').hidden = name !== 'quiz';
+  if (name === 'quiz') { $('#quiz-info').textContent = 'Gleich geht es los'; $('#quiz-img').removeAttribute('src'); drawQuiz(); net.send({ t: 'quizjoin' }); return; }
   if (name === 'servers') drawServers();
   else if (name === 'people') drawPeople();
   else if (name === 'wishes') { $('#wish-q').value = ''; searchWish(); drawWishes(); if (!store.controls.touch) $('#wish-q').focus(); }
@@ -217,6 +223,7 @@ function openPanel(name) {
 }
 function closePanel(relock) {
   if (!S.panel) return;
+  if (S.panel === 'quiz') { net.send({ t: 'quizleave' }); quiz = null; }
   S.panel = null;
   $('#panel').hidden = true;
   document.activeElement?.blur();
@@ -257,7 +264,8 @@ function goToBay(bay) {
 }
 let mapScale;
 function drawPlan() {
-  const { room, bays, counter, depts } = store.plan;
+  const { room, counter, depts, theme, kino } = store.plan;
+  const bays = store.plan.bays.filter((b) => !b.annex);
   const c = $('#map'), W = room.x1 - room.x0, D = room.z1 - room.z0;
   const width = c.clientWidth || 860, dpr = devicePixelRatio || 1;
   const k = Math.min(width / W, 420 / D);
@@ -286,6 +294,12 @@ function drawPlan() {
   g.restore();
   const box = $('#genres');
   box.replaceChildren();
+  const to = (dept) => () => goToBay(bays.find((b) => b.dept === dept));
+  box.append(node('h3', { textContent: 'Besonderes' }), node('div', {},
+    theme ? node('button', { onclick: to('theme') }, 'Thema der Woche', node('span', { textContent: theme.title })) : '',
+    node('button', { onclick: to('fresh') }, 'Neu eingetroffen'), node('button', { onclick: to('best') }, 'Bestbewertet'),
+    node('button', { onclick: () => { closePanel(true); travel(kino.spawn); } }, 'Kino'),
+    node('button', { onclick: () => { closePanel(true); travel({ x: store.plan.arcade.x, z: store.plan.arcade.z - 1.6, yaw: Math.PI }); } }, 'Filmquiz')));
   for (const d of depts) {
     box.append(node('h3', { textContent: `${DEPT[d.dept].name}: ${d.total.toLocaleString('de')}` }),
       node('div', {}, ...d.groups.map((gr) => node('button', { onclick: () => goToBay(bays.find((b) => !b.feature && b.dept === d.dept && b.title === gr.title)) },
@@ -293,7 +307,7 @@ function drawPlan() {
   }
 }
 $('#map').addEventListener('click', (e) => {
-  const { room, bays } = store.plan;
+  const { room } = store.plan, bays = store.plan.bays.filter((b) => !b.annex);
   const x = (e.offsetX - mapScale.ox) / mapScale.k + room.x0, z = e.offsetY / mapScale.k + room.z0;
   const mid = (b) => Math.hypot(b.x + (Math.sin(b.rot) * BAY_D) / 2 - x, b.z + (Math.cos(b.rot) * BAY_D) / 2 - z);
   goToBay(bays.reduce((a, b) => (mid(b) < mid(a) ? b : a)));
@@ -455,6 +469,8 @@ function startNet() {
     },
     onPunch,
     onTv: (m) => store.setTrailer(m),
+    onGame,
+    onPop: (p) => { if (p.pos) { store.extras.throwPop({ x: p.pos.x, y: p.pos.e + p.pos.l, z: p.pos.z, yaw: p.pos.y, pitch: p.pos.p }); sound.pop(); } },
     onCount: (n) => {
       if (!$('#roster').hidden) drawRoster(); document.body.classList.toggle('company', n > 1); $('#people-count').textContent = n; if (S.panel === 'people') drawPeople(); },
   });
@@ -528,6 +544,77 @@ function onPunch(m, from, victim) {
   }
 }
 
+// ---------------- Popcorn, Ticket, Filmquiz ----------------
+let nextPop = 0;
+function throwPop() {
+  const now = performance.now(), c = store.controls;
+  if (!S.inside || S.item || S.panel || now < nextPop) return;
+  nextPop = now + 320;
+  store.extras.throwPop({ x: c.x, y: c.eye + c.lift, z: c.z, yaw: c.yaw, pitch: c.pitch });
+  sound.pop();
+  net.send({ t: 'pop' });
+}
+let quiz = null;
+function onGame(m) {
+  if (m.t === 'ticket') {
+    store.extras.ticket(m);
+    if (!m.by) return;
+    sound.good();
+    toast(m.id === net.id ? `Goldenes Ticket gefunden! +${m.points} Punkte` : `${m.by} hat das goldene Ticket gefunden`);
+  } else if (m.t === 'quizscores') drawScores(m.scores);
+  else if (m.t === 'quiz') {
+    quiz = m.none ? null : { ...m, until: performance.now() + m.left, wrong: new Set() };
+    $('#quiz-info').textContent = m.none ? 'Für das Quiz braucht der Laden mindestens acht Filme mit Cover. Falls du welche hast, lade die Seite neu.' : 'Welcher Film ist das?';
+    drawQuiz();
+  } else if (m.t === 'quizlevel' && quiz?.q === m.q) { quiz.level = m.level; quizImage(); }
+  else if (m.t === 'quizwrong' && quiz?.q === m.q) { quiz.wrong.add(m.i); quiz.locked = true; sound.bad(); $('#quiz-info').textContent = 'Leider falsch. Nächste Runde, neues Glück!'; drawQuiz(); }
+  else if (m.t === 'quizend' && quiz?.q === m.q) {
+    quiz.answer = m.answer; quiz.locked = true;
+    const me = m.id && m.id === net.id;
+    if (me) { sound.good(); pad.rumble(0.4, 150); }
+    $('#quiz-info').textContent = me ? `Richtig! +${m.points} ${m.points === 1 ? 'Punkt' : 'Punkte'}` : m.by ? `${m.by} war schneller` : 'Niemand hat es erraten';
+    const item = S.byKey.get(m.k), url = item && coverUrl(item, 400, 600);
+    if (url) { $('#quiz-img').classList.remove('raw'); $('#quiz-img').src = url; }
+    drawQuiz();
+    drawScores(m.scores);
+  }
+}
+function quizImage() {
+  const img = new Image(), q = quiz.q, src = `/api/quiz/${q}?s=${quiz.level}`;
+  // Selbst noch einmal verkleinern, falls Plex das Bild groesser liefert als verlangt
+  const w = [10, 18, 32, 64][quiz.level] || 64;
+  img.onload = () => {
+    if (quiz?.q !== q || quiz.answer != null) return;
+    const c = Object.assign(document.createElement('canvas'), { width: w, height: Math.round(w * 1.5) }), g = c.getContext('2d');
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(img, 0, 0, c.width, c.height);
+    $('#quiz-img').classList.add('raw');
+    $('#quiz-img').src = c.toDataURL();
+  };
+  img.src = src;
+}
+function answerQuiz(i) {
+  if (!quiz || quiz.locked || i >= quiz.options.length) return;
+  net.send({ t: 'quizanswer', q: quiz.q, i });
+}
+function drawQuiz() {
+  const box = $('#quiz-options');
+  if (!quiz) { box.replaceChildren(); return; }
+  if (quiz.answer == null && !quiz.locked) quizImage();
+  box.replaceChildren(...quiz.options.map((t, i) => node('button', {
+    className: 'btn' + (quiz.answer === i ? ' right' : quiz.wrong.has(i) ? ' wrong' : ''), disabled: !!quiz.locked, onclick: () => answerQuiz(i),
+  }, node('kbd', { textContent: i + 1 }), t)));
+}
+function drawScores(list) {
+  $('#quiz-scores').replaceChildren(...(list.length ? list.map((u) => node('li', {}, node('b', { textContent: u.name }), node('span', { textContent: `${u.points} ${u.points === 1 ? 'Punkt' : 'Punkte'}${u.tickets ? `  ·  ${u.tickets}× goldenes Ticket` : ''}` })))
+    : [node('li', { className: 'none', textContent: 'Noch keine Punkte. Sei die oder der Erste!' })]));
+}
+setInterval(() => {
+  if (S.panel !== 'quiz') return;
+  const left = quiz && quiz.answer == null ? Math.max(0, quiz.until - performance.now()) / 20000 : 0;
+  $('#quiz-bar i').style.transform = `scaleX(${left})`;
+}, 100);
+
 // ---------------- Controller ----------------
 let padLast = 0;
 function usePad(on) {
@@ -560,7 +647,7 @@ function padWalk(b) {
   const c = store.controls;
   ({
     a: () => store.pick(null), b: () => c.toggleDuck(), x: () => (labelled?.tv ? store.muteTv() : c.jump()), y: () => openPanel('plan'),
-    rt: punch, r3: punch, lb: wave, rb: () => pointAt(store.hover?.item), back: goToPoint,
+    rt: punch, r3: throwPop, lb: wave, rb: () => pointAt(store.hover?.item), back: goToPoint,
     start: () => showPadHelp($('#padhelp').hidden),
     up: () => openPanel('plan'), left: goToWatchlist, right: () => openPanel('people'), down: () => openPanel('wishes'),
   })[b]?.();
@@ -686,7 +773,7 @@ addEventListener('gamepadconnected', () => { if (S.inside) toast('Controller ver
 // Touch-Knoepfe reagieren sofort beim Aufsetzen, nicht erst beim Loslassen
 const TOUCH = {
   take: () => store.pick(null), jump: () => store.controls.jump(), duck: () => store.controls.toggleDuck(),
-  mute: () => store.muteTv(), punch, wave, point: () => pointAt(store.hover?.item),
+  mute: () => store.muteTv(), pop: throwPop, punch, wave, point: () => pointAt(store.hover?.item),
 };
 document.querySelectorAll('#pads button').forEach((b) => b.addEventListener('pointerdown', (e) => {
   e.preventDefault();
@@ -756,7 +843,9 @@ addEventListener('keydown', (e) => {
   else if (k === 'q' && !e.repeat && !S.panel) wave();
   else if (k === 't' && !e.repeat && !S.panel) pointAt(S.item || store.hover?.item);
   else if (k === 'e' && !e.repeat) S.item ? closeDetail(true) : !S.panel && store.pick(null);
+  else if (S.panel === 'quiz' && k >= '1' && k <= '4') answerQuiz(+k - 1);
   else if (k === 'r' && S.item) store.flip();
+  else if (k === 'r' && !S.panel) throwPop();
   else if (k === 'o' && !e.repeat && S.item && !$('#d-plex').hidden) $('#d-plex').click();
 });
 

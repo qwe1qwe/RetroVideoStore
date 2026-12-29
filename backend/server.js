@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { Readable } from 'node:stream';
 import * as plex from './plex.js';
 import { attachRooms } from './rooms.js';
+import { Game } from './game.js';
 import { Wishes, displayName } from './wishes.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -50,6 +51,8 @@ function persistSessions() {
   saveJson('sessions.json', Object.fromEntries(active));
 }
 const wishes = new Wishes(() => loadJson('wishes.json', {}), (d) => saveJson('wishes.json', d));
+const game = new Game(() => loadJson('game.json', {}), (d) => saveJson('game.json', d));
+const quizPools = new Map(); // serverBase|token -> Filme, die dieses Konto sehen darf
 const pins = {}; // pinId -> { sid }
 
 const app = express();
@@ -250,6 +253,7 @@ app.get('/api/library', async (req, res) => {
     const data = plex
       .getLibrary(serverBase, serverToken, CLIENT_ID)
       .then((items) => {
+        quizPools.set(key, items.filter((i) => i.thumb && i.type === 'movie').map((i) => ({ k: i.ratingKey, title: i.title, thumb: i.thumb })));
         // Erfuellte Wuensche fallen vom Brett
         const id = serverId || serverBase;
         const slim = items.map((i) => ({ guid: i.plexGuid, title: i.title, year: i.year, type: i.type }));
@@ -445,6 +449,25 @@ app.get('/api/search', async (req, res) => {
   }
 });
 
+// Verpixeltes Cover der laufenden Quizrunde
+app.get('/api/quiz/:q', async (req, res) => {
+  const sess = requireServer(req, res);
+  if (!sess) return;
+  const img = rooms.quizImage(roomOf(sess.s), req.params.q);
+  if (!img) return res.status(404).end();
+  const url = new URL(sess.s.serverBase + '/photo/:/transcode');
+  for (const [k, v] of Object.entries({ width: img.w, height: Math.round(img.w * 1.5), minSize: 1, upscale: 1, url: img.thumb, 'X-Plex-Token': sess.s.serverToken })) url.searchParams.set(k, v);
+  try {
+    const r = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    if (!r.ok) return res.status(502).end();
+    res.set('Content-Type', r.headers.get('content-type') || 'image/jpeg');
+    res.set('Cache-Control', 'no-store');
+    res.end(Buffer.from(await r.arrayBuffer()));
+  } catch (_) {
+    res.status(502).end();
+  }
+});
+
 // ---------- Wunschbrett ----------
 const roomOf = (s) => s.serverId || s.serverBase;
 // Erfuellte Wuensche gezielt bei Plex nachschlagen: regelmaessig und beim Blick aufs Brett
@@ -527,4 +550,4 @@ const server = app.listen(PORT, () => {
   if (FORCED_SERVER_URL) console.log(`Erzwungene Plex-URL: ${FORCED_SERVER_URL}`);
 });
 
-const rooms = attachRooms(server, (sid) => sessions[sid]);
+const rooms = attachRooms(server, (sid) => sessions[sid], game, (s) => quizPools.get(s.serverBase + '|' + s.serverToken));

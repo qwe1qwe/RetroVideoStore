@@ -146,7 +146,7 @@ export class Person {
       this.speed += (v - this.speed) * k;
     }
     // Geduckt: Rumpf runter, Knie angedeutet. Gesprungen: ganze Figur hoch
-    const crouch = now < (this.koUntil || 0) + 500 ? 0 : Math.max(0, Math.min(1, (1.66 - this.eyeY) / 0.74));
+    const crouch = this.to?.s ? 0 : now < (this.koUntil || 0) + 500 ? 0 : Math.max(0, Math.min(1, (1.66 - this.eyeY) / 0.74));
     g.position.y = this.lift || 0;
     this.shadow.position.y = 0.02 - g.position.y;
     this.top.position.y = 0.84 - crouch * 0.42;
@@ -158,6 +158,12 @@ export class Person {
       l.rotation.x = (i ? -swing : swing) + crouch * 0.5;
       l.scale.y = 1 - crouch * 0.42;
     });
+    if (this.to?.s) { // sitzt im Kino
+      this.top.position.y = 0.5;
+      this.top.rotation.x = 0;
+      this.legs.forEach((l) => { l.position.y = 0.5; l.rotation.x = 1.4; l.scale.y = 0.62; });
+      g.position.y = 0;
+    }
     this.head.rotation.set(this.headPitch * 0.7 + crouch * 0.35, this.headYaw, 0);
     const [left, right] = this.arms;
     const aim = [-swing * 0.8, swing * 0.8, 0.06];

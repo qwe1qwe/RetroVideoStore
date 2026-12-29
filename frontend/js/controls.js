@@ -96,8 +96,17 @@ export class Controls {
       if (canLockKeys) await navigator.keyboard.lock();
     } catch (_) { /* ohne Vollbild geht es mit C zum Ducken weiter */ }
   }
+  sit(x, z) { this.seat = { x, z }; this.duck = false; this.yaw = 0; this.pitch = 0.08; }
+  stand() {
+    if (!this.seat) return;
+    this.z = this.seat.z - 0.62; // in den Gang davor
+    this.x = this.seat.x;
+    this.seat = null;
+    this.lift = this.vy = 0;
+  }
   toggleDuck() { this.duck = !this.duck; this.duckAt = this.duck ? performance.now() : 0; }
   jump() {
+    if (this.seat) { this.stand(); return; }
     if (!this.grounded || this.floored) return;
     // Vor einer Theke oder Kiste reicht der Sprung gerade hinauf
     const fx = -Math.sin(this.yaw) * 0.55, fz = -Math.cos(this.yaw) * 0.55;
@@ -114,6 +123,7 @@ export class Controls {
   }
   // Treffer: wegstossen, kurz keine Kontrolle; bei K.o. liegt man am Boden
   knock(dx, dz, force, ko) {
+    this.stand();
     this.vx = dx * force; this.vz = dz * force;
     this.stun = ko ? 3.2 : 0.32;
     this.floored = ko ? 3.2 : 0;
@@ -168,8 +178,7 @@ export class Controls {
     el.addEventListener('pointercancel', up);
   }
   blocked(x, z) {
-    const r = this.room;
-    if (r && (x < r.x0 + RADIUS || x > r.x1 - RADIUS || z < r.z0 + RADIUS || z > r.z1 - RADIUS)) return true;
+    if (this.zones && !this.zones.some((r) => x >= r.x0 + RADIUS && x <= r.x1 - RADIUS && z >= r.z0 + RADIUS && z <= r.z1 - RADIUS)) return true;
     return this.colliders.some(([a, b, c, d, top]) => !(top && this.lift >= top - 0.04) && x > a - RADIUS && x < b + RADIUS && z > c - RADIUS && z < d + RADIUS);
   }
   update(dt) {
@@ -181,6 +190,16 @@ export class Controls {
       mz = (this.keys.b ? 1 : 0) - (this.keys.f ? 1 : 0) + this.stick.y + this.padMove.y;
       const l = Math.hypot(mx, mz);
       if (l > 1) { mx /= l; mz /= l; }
+    }
+    if (this.seat) {
+      if (Math.hypot(mx, mz) > 0.4) this.stand();
+      else {
+        const s = 1 - Math.exp(-dt * 8);
+        this.x += (this.seat.x - this.x) * s; this.z += (this.seat.z - 0.05 - this.z) * s;
+        this.eye += (1.16 - this.eye) * s;
+        this.vx = this.vz = this.lift = this.vy = 0; this.grounded = true;
+        return;
+      }
     }
     const speed = this.duck ? 1.5 : this.keys.run || this.stickRun || this.padRun ? 6.5 : 3.1;
     const s = Math.sin(this.yaw), c = Math.cos(this.yaw);

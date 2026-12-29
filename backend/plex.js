@@ -226,6 +226,7 @@ export async function getLibrary(base, token, clientId) {
           genres: m.genres,
           rating: m.audienceRating || m.rating,
           addedAt: it.addedAt,
+          duration: it.duration,
           viewedAt: it.lastViewedAt,
           watched: !!m.watched,
           plexGuid: m.plexGuid,

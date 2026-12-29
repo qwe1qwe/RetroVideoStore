@@ -6,6 +6,7 @@ import { Controls } from './controls.js';
 import { planStore, fillWatchlist, slot, shelfY, shelfD, DEPT, ROWS, COLS, BAY_D, BAY_H, CEILING, COVER_W, COVER_H, COVER_T } from './layout.js';
 import { Person } from './people.js';
 import { Season } from './season.js';
+import { Extras } from './extras.js';
 import * as T from './textures.js';
 
 const EYE = 1.66;
@@ -89,9 +90,11 @@ export class Store {
     this.covers = new Covers(scene, this.renderer, { onWatchlist, maxBays: small ? 18 : 44, maxAniso: this.aniso });
     this.covers.setBays(plan.bays);
     this.controls.colliders = plan.colliders;
-    this.controls.room = plan.room;
+    this.controls.zones = plan.zones;
+    this.controls.seat = null;
     this.buildClerk(plan);
     this.buildBoard(plan);
+    this.extras = new Extras(this, plan, this.hooks);
     this.season = new Season(scene, plan, this.street);
     this.season.onBang = () => this.sound?.bang(this.controls.z - plan.room.z1);
     this.moveTo(plan.spawn);
@@ -156,7 +159,9 @@ export class Store {
     for (const w of wlBays) blob(w.x === x0 ? x0 : x1 - BAY_D, w.x === x0 ? x0 + BAY_D : x1, w.z - 0.5, w.z + 0.5);
     blob(x0, x1, z0 - 0.3, z0 + 0.02); blob(x0, x1, z1 - 0.02, z1 + 0.3);
     blob(x0 - 0.3, x0 + 0.02, z0, z1); blob(x1 - 0.02, x1 + 0.3, z0, z1);
-    const feat = bays.filter((b) => b.feature && b.rot === 0);
+    const feat = bays.filter((b) => b.feature && b.rot === 0 && !b.annex);
+    const tb = bays.filter((b) => b.dept === 'theme');
+    if (tb.length) blob(x1 - BAY_D, x1, -3.3, -0.3);
     if (feat.length) blob(feat[0].x - 0.5, feat[feat.length - 1].x + 0.5, z0, z0 + BAY_D);
     this.add(new THREE.PlaneGeometry(W, D).rotateX(-Math.PI / 2), basic({ map: this.tex(sc), transparent: true, depthWrite: false }), cx, 0.012, cz);
 
@@ -196,7 +201,7 @@ export class Store {
   }
 
   buildShelves({ bays, gondolas }) {
-    const lips = { movie: '#1546b8', show: '#b3182d', watchlist: '#ffcc1a', fresh: '#e8481c', best: '#0b7a5b' };
+    const lips = { movie: '#1546b8', show: '#b3182d', watchlist: '#ffcc1a', fresh: '#e8481c', best: '#0b7a5b', theme: '#6b2fa0', lager: '#5a4a32' };
     for (const dept of Object.keys(lips)) {
       const list = bays.filter((b) => b.dept === dept);
       if (!list.length) continue;
@@ -379,15 +384,15 @@ export class Store {
     for (const g of gondolas) put(0.54, 0.81, g.x, 1.12, 0.036, 0);
     // Seitenwaende
     for (let z = 4.4; z > room.z0 + 1; z -= 2.3) {
-      const free = (x) => !wlBays.some((b) => b.x === x && Math.abs(b.z - z) < 1.05);
+      const free = (x) => !bays.some((b) => b.feature && b.x === x && Math.abs(b.z - z) < 1.05);
       if (free(room.x1) && z < -0.2) put(0.92, 1.38, room.x1, 1.5, z, -Math.PI / 2);
       if (free(room.x0)) put(0.92, 1.38, room.x0, 1.5, z, Math.PI / 2);
     }
     // Rueckwand neben den Neuheiten
-    const feat = bays.filter((b) => b.feature && b.rot === 0).map((b) => b.x);
+    const feat = bays.filter((b) => b.feature && b.rot === 0 && !b.annex).map((b) => b.x);
     const a = Math.min(...feat) - 1.3, c = Math.max(...feat) + 1.3;
-    for (let x = a; x > room.x0 + 0.7; x -= 1.6) put(0.92, 1.38, x, 1.5, room.z0, 0);
-    for (let x = c; x < room.x1 - 0.7; x += 1.6) put(0.92, 1.38, x, 1.5, room.z0, 0);
+    for (let x = a; x > room.x0 + 2.8; x -= 1.6) put(0.92, 1.38, x, 1.5, room.z0, 0);
+    for (let x = c; x < room.x1 - 2.8; x += 1.6) put(0.92, 1.38, x, 1.5, room.z0, 0);
     this.add(frame.build(), basic({ vertexColors: true }));
   }
   // Grabbelkiste: jeden Tag andere Filme, fuer alle im Laden dieselben
@@ -617,11 +622,12 @@ export class Store {
   }
   updateTv(now) {
     const tv = this.tv;
-    const far = this.camera.position.distanceTo(tv.pos);
+    const kino = this.extras.inKino;
+    const far = kino ? 1 : this.camera.position.distanceTo(tv.pos);
     if (!this.tour && far < 13) this.findTrailer(now);
     if (tv.playing) {
       const near = Math.max(0, 1 - far / 11);
-      tv.volume?.(this.tvMuted ? 0 : near * near * 0.75);
+      tv.volume?.(this.tvMuted ? 0 : near * near * 0.75, kino);
       // Ausser Hoerweite anhalten spart Bandbreite
       // Laufen die Uhren auseinander (Puffern, Pause), wieder angleichen
       if (tv.shared && !tv.paused && now > (tv.nextSync || 0)) {
@@ -945,9 +951,10 @@ export class Store {
     const c = this.camera.position;
     const near = this.plan.bays.filter((b) => b.mesh && Math.hypot(b.x - c.x, b.z - c.z) < REACH + 1).map((b) => b.mesh);
     if (this.hover) { this.gap.matrixWorld.copy(this.hover.home); near.push(this.gap); }
-    this.ray.far = 5.5; // Verkaeufer und Fernseher gehen auch ueber den Tresen
+    this.ray.far = 16; // Verkaeufer und Fernseher gehen auch ueber den Tresen
     const hit = this.ray.intersectObjects([...near, ...this.posters, ...this.targets, this.bin], false)[0];
     if (!hit) return null;
+    if (hit.object.userData.act && hit.distance > (hit.object.userData.act.far || 5.5)) return null;
     if (hit.object.userData.act) return { act: hit.object.userData.act, item: hit.object.userData.act.item };
     if (hit.distance > REACH) return null;
     if (hit.object === this.bin) {
@@ -1023,7 +1030,7 @@ export class Store {
 
   // ---------------- Bewegung ----------------
   moveTo({ x, z, yaw, pitch = 0 }) {
-    Object.assign(this.controls, { x, z, yaw, pitch, vx: 0, vz: 0, vy: 0, lift: 0, eye: EYE, duck: false });
+    Object.assign(this.controls, { x, z, yaw, pitch, vx: 0, vz: 0, vy: 0, lift: 0, eye: EYE, duck: false, seat: null });
   }
   // Vor ein Regal stellen, Blick auf eine bestimmte Huelle
   spotFor(bay, i = null) {
@@ -1093,6 +1100,7 @@ export class Store {
     this.updateClerk(now, dt);
     this.updatePeople(now, dt);
     this.season.update(now, dt, calm);
+    this.extras.update(now, dt);
     this.hooks.onFrame?.(c);
 
     this.renderer.clear();

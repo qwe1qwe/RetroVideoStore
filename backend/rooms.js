@@ -3,12 +3,13 @@
 import crypto from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { displayName } from './wishes.js';
+import { Quiz } from './game.js';
 
 const MAX_PER_ROOM = 32;
 const num = (v, max) => (Number.isFinite(v) ? Math.max(-max, Math.min(max, Math.round(v * 100) / 100)) : 0);
 const key = (v) => (/^\d{1,12}$/.test(String(v ?? '')) ? String(v) : null);
 
-export function attachRooms(server, getSessionBySid) {
+export function attachRooms(server, getSessionBySid, game, getPool) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 });
   const rooms = new Map(); // serverId -> Map(id -> peer)
 
@@ -60,15 +61,17 @@ export function attachRooms(server, getSessionBySid) {
     const roomId = s.serverId || s.serverBase;
     if (!rooms.has(roomId)) rooms.set(roomId, new Map());
     const room = rooms.get(roomId);
+    room.quiz ||= new Quiz(roomId, game, getPool);
     if (room.size >= MAX_PER_ROOM) return ws.close(4000, 'voll');
     // Plex-Name; bei Konten ohne Namen steht dort die Mailadresse, die bleibt privat
     const name = displayName(s.user);
-    const peer = { id: crypto.randomUUID().slice(0, 8), name, ws, sid, pos: null, hits: [], down: 0, punched: 0, alive: true, budget: 40 };
+    const peer = { id: crypto.randomUUID().slice(0, 8), name, user: 'u:' + (s.user?.username || sid.slice(0, 8)), session: s, ws, sid, pos: null, hits: [], down: 0, punched: 0, alive: true, budget: 40 };
     const send = (to, msg) => { if (to.ws.readyState === 1) to.ws.send(JSON.stringify(msg)); };
     const others = (msg) => { for (const p of room.values()) if (p !== peer) send(p, msg); };
 
     send(peer, { t: 'hello', id: peer.id, peers: [...room.values()].map((p) => ({ id: p.id, name: p.name, pos: p.pos })) });
     if (room.tv) send(peer, tvState(room));
+    send(peer, { t: 'ticket', ...game.ticket(roomId, peer.user) });
     others({ t: 'join', id: peer.id, name });
     room.set(peer.id, peer);
 
@@ -79,14 +82,24 @@ export function attachRooms(server, getSessionBySid) {
       let m;
       try { m = JSON.parse(data); } catch (_) { return; }
       if (m?.t === 'pos') {
-        peer.pos = { x: num(m.x, 5000), z: num(m.z, 5000), y: num(m.y, 1e4), p: num(m.p, 2), e: num(m.e, 5), l: num(m.l, 3), h: key(m.h) };
+        peer.pos = { x: num(m.x, 5000), z: num(m.z, 5000), y: num(m.y, 1e4), p: num(m.p, 2), e: num(m.e, 5), l: num(m.l, 3), s: m.s ? 1 : 0, h: key(m.h) };
         others({ t: 'pos', id: peer.id, pos: peer.pos });
       } else if (m?.t === 'wave') others({ t: 'wave', id: peer.id });
       else if (['tv', 'tvlen', 'tvbad'].includes(m?.t)) tvMessage(peer, room, m);
+      else if (m?.t === 'pop') {
+        if (Date.now() - (peer.popped || 0) > 280) { peer.popped = Date.now(); others({ t: 'pop', id: peer.id }); }
+      } else if (m?.t === 'quizjoin') room.quiz.join(peer);
+      else if (m?.t === 'quizleave') room.quiz.leave(peer);
+      else if (m?.t === 'quizanswer') room.quiz.answer(peer, m.q, m.i);
+      else if (m?.t === 'ticket') {
+        const got = game.findTicket(roomId, peer, m.day);
+        if (got) for (const p of room.values()) send(p, { t: 'ticket', by: peer.name, id: peer.id, ...got, ...game.ticket(roomId, p.user) });
+      }
       else if (m?.t === 'punch') punch(peer, room, m.to);
       else if (m?.t === 'point' && key(m.k)) others({ t: 'point', id: peer.id, k: key(m.k) });
     });
     ws.on('close', () => {
+      room.quiz.leave(peer);
       room.delete(peer.id);
       others({ t: 'leave', id: peer.id });
       if (!room.size && rooms.get(roomId) === room) {
@@ -120,6 +133,7 @@ export function attachRooms(server, getSessionBySid) {
   }), 25000).unref();
 
   return {
+    quizImage: (roomId, q) => rooms.get(roomId)?.quiz?.image(q),
     count: (roomId) => rooms.get(roomId)?.size || 0,
     tell: (roomId, msg) => { for (const p of rooms.get(roomId)?.values() || []) if (p.ws.readyState === 1) p.ws.send(JSON.stringify(msg)); },
     kick: (sid) => each((p) => { if (p.sid === sid) p.ws.close(4001, 'abgemeldet'); }),

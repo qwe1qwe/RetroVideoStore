@@ -73,6 +73,10 @@ export class Sound {
       this.tone(f * 5.4, 0.015, 0.12, at);
     }
   }
+  purr() { for (let i = 0; i < 26; i++) this.burst(70 + (i % 2) * 18, 1.2, 0.2, 0.06, i * 0.065); }
+  pop() { this.burst(1900, 1.5, 0.06, 0.05); this.burst(1200, 1.5, 0.05, 0.06, 0.05); }
+  good() { [523, 659, 784, 1047].forEach((f, i) => this.tone(f, 0.08, 0.35, i * 0.09)); }
+  bad() { this.tone(196, 0.1, 0.3); this.tone(147, 0.1, 0.45, 0.16); }
   swing() { this.burst(700, 0.7, 0.07, 0.13); }
   hit(v = 1) { this.burst(170, 0.8, 0.5 * v, 0.16); this.burst(1100, 1, 0.12 * v, 0.06); }
   // Rakete draussen, durch die Scheibe gedaempft und mit Abstand leiser
@@ -87,6 +91,11 @@ export class Sound {
     lp.type = 'lowpass'; lp.frequency.value = 4200;
     g.gain.value = 0;
     src.connect(hp).connect(lp).connect(g).connect(this.out);
-    return (v) => g.gain.setTargetAtTime(v, c.currentTime, 0.12);
+    // Im Kino voller Klang statt Roehrenlautsprecher
+    return (v, full) => {
+      g.gain.setTargetAtTime(v, c.currentTime, 0.12);
+      hp.frequency.value = full ? 20 : 220;
+      lp.frequency.value = full ? 18000 : 4200;
+    };
   }
 }
