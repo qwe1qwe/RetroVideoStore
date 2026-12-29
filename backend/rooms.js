@@ -83,7 +83,7 @@ export function attachRooms(server, getSessionBySid, game, getPool, hooks) {
       let m;
       try { m = JSON.parse(data); } catch (_) { return; }
       if (m?.t === 'pos') {
-        peer.pos = { x: num(m.x, 5000), z: num(m.z, 5000), y: num(m.y, 1e4), p: num(m.p, 2), e: num(m.e, 5), l: num(m.l, 3), s: m.s ? 1 : 0, v: m.v ? 1 : 0, h: key(m.h) };
+        peer.pos = { x: num(m.x, 20000), z: num(m.z, 20000), y: num(m.y, 1e4), p: num(m.p, 2), e: num(m.e, 5), l: num(m.l, 3), s: m.s ? 1 : 0, v: m.v ? 1 : 0, h: key(m.h) };
         others({ t: 'pos', id: peer.id, pos: peer.pos });
       } else if (m?.t === 'wave') others({ t: 'wave', id: peer.id });
       else if (['tv', 'tvlen', 'tvbad'].includes(m?.t)) tvMessage(peer, room, m);

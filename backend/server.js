@@ -11,6 +11,7 @@ import { attachRooms } from './rooms.js';
 import { Game } from './game.js';
 import { Films } from './film.js';
 import { Wishes, displayName } from './wishes.js';
+import { Areas } from './areas.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = process.env.DATA_DIR || '/data';
@@ -53,6 +54,7 @@ function persistSessions() {
 }
 const wishes = new Wishes(() => loadJson('wishes.json', {}), (d) => saveJson('wishes.json', d));
 const game = new Game(() => loadJson('game.json', {}), (d) => saveJson('game.json', d));
+const areas = new Areas(() => loadJson('areas.json', {}), (d) => saveJson('areas.json', d));
 const quizPools = new Map(); // serverBase|token -> Filme, die dieses Konto sehen darf
 const pins = {}; // pinId -> { sid }
 
@@ -242,24 +244,35 @@ app.get('/api/sections', async (req, res) => {
 });
 
 // Gesamte Bibliothek als Index, kurz zwischengespeichert (gzip, da schnell mehrere MB)
+const libKeys = new Map(); // serverBase|token -> sichtbare Bibliotheken
 const libraryCache = new Map(); // serverBase|token -> { time, data: Promise<Buffer> }
 app.get('/api/library', async (req, res) => {
   const sess = requireServer(req, res);
   if (!sess) return;
   const build = () => {
-    const { serverBase, serverToken, serverId } = sess.s;
+    const { serverBase, serverToken, serverId, owned } = sess.s;
     const key = serverBase + '|' + serverToken;
     const hit = libraryCache.get(key);
     if (hit && Date.now() - hit.time < 5 * 60 * 1000) return hit.data;
     const data = plex
       .getLibrary(serverBase, serverToken, CLIENT_ID)
-      .then((items) => {
-        quizPools.set(key, items.filter((i) => i.thumb && i.type === 'movie').map((i) => ({ k: i.ratingKey, title: i.title, thumb: i.thumb })));
+      .then(({ libs, items }) => {
+        const count = new Map();
+        for (const i of items) count.set(i.lib, (count.get(i.lib) || 0) + 1);
+        areas.learn(serverId || serverBase, libs.filter((l) => count.has(l.key)).sort((a, b) => a.order - b.order).map((l) => ({ ...l, total: count.get(l.key) })), owned);
+        // Hauptraum fuer alle gleich, soweit das Konto die Bibliothek sehen darf
+        for (const k of areas.main(serverId || serverBase)) {
+          const l = libs.find((x) => x.key === k);
+          if (l) for (const o of libs) if (o.type === l.type) o.main = o === l;
+        }
+        libKeys.set(key, new Set(libs.map((l) => l.key)));
+        const main = new Set(libs.filter((l) => l.main).map((l) => l.key));
+        quizPools.set(key, items.filter((i) => main.has(i.lib) && i.thumb && i.type === 'movie').map((i) => ({ k: i.ratingKey, title: i.title, thumb: i.thumb })));
         // Erfuellte Wuensche fallen vom Brett
         const id = serverId || serverBase;
         const slim = items.map((i) => ({ guid: i.plexGuid, title: i.title, year: i.year, type: i.type }));
         if (wishes.prune(id, slim)) rooms.tell(id, { t: 'wishes' });
-        return zlib.gzipSync(JSON.stringify({ items }));
+        return zlib.gzipSync(JSON.stringify({ libs, items }));
       });
     libraryCache.set(key, { time: Date.now(), data });
     data.catch(() => libraryCache.delete(key));
@@ -278,6 +291,15 @@ app.get('/api/library', async (req, res) => {
   } catch (e) {
     res.status(502).json({ error: String(e.message || e) });
   }
+});
+
+// Aufteilung des Ladens; erst nach /api/library abrufen
+app.get('/api/areas', (req, res) => {
+  const sess = requireServer(req, res);
+  if (!sess) return;
+  const { serverBase, serverToken } = sess.s;
+  res.set('Cache-Control', 'no-store');
+  res.json({ areas: areas.view(roomOf(sess.s), libKeys.get(serverBase + '|' + serverToken) || new Set()) });
 });
 
 app.get('/api/sections/:key/items', async (req, res) => {

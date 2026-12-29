@@ -1,8 +1,8 @@
 // Kino, Hinterzimmer, Quizautomat, Ladenkatze, Popcorn und goldenes Ticket.
 import * as THREE from 'three';
 import { Builder } from './geometry.js';
-import { CEILING } from './layout.js';
-import { FONT, canvas, fitText, logo, toTexture } from './textures.js';
+import { CEILING, DEPT } from './layout.js';
+import { FONT, canvas, carpet, fitText, logo, toTexture } from './textures.js';
 
 const basic = (o) => new THREE.MeshBasicMaterial(o);
 const seeded = (seed) => () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -16,6 +16,7 @@ export class Extras {
     this.storage(plan.lager);
     this.doorway(plan.archive.door, 'MEINE SAMMLUNG', { title: 'Meine Sammlung', sub: 'Nur für dich: alles, was du schon gesehen hast' }, plan.archive.spawn);
     this.collection(plan.archive);
+    if (plan.passage) this.passage(plan);
     this.arcade(plan.arcade);
     this.cat(plan);
     this.popcorn();
@@ -176,6 +177,74 @@ export class Extras {
     this.add(new THREE.CylinderGeometry(0.008, 0.008, 0.4, 6), basic({ color: '#333' }), cx, 2.5, (r.z0 + r.z1) / 2, 0, g);
     this.sign('SAMMLERECKE', 2.4, 0.36, '#3b2f1e', '#ffd21f', cx, 2.2, r.z0 + 0.03, 0, g);
     this.curtain({ ...l.exit, parent: g }, { title: 'Vorhang', sub: 'zurück in den Laden' }, l.back);
+  }
+
+  // ---------------- Weitere Abteilungen ----------------
+  passage({ passage: p, wings, room }) {
+    const g = (this.annexes = new THREE.Group()), b = new Builder(), wall = (...a) => this.store.wall(b, ...a);
+    this.world.add(g);
+    const frame = (x, z) => b.box(x - 0.05, 0, z - 0.05, x + 0.05, 2.42, z + 0.05, '#ffcc1a');
+    const rug = toTexture(carpet(), { repeat: [1, 1] });
+    const floor = (r, color) => {
+      const W = r.x1 - r.x0, D = r.z1 - r.z0, x = (r.x0 + r.x1) / 2, z = (r.z0 + r.z1) / 2, map = rug.clone(); // teilt sich ein Bild auf der Grafikkarte
+      map.repeat.set(W / 3.2, D / 3.2);
+      this.add(new THREE.PlaneGeometry(W, D).rotateX(-Math.PI / 2), basic({ map, color }), x, 0.001, z, 0, r.group || g);
+    };
+    const lamp = (q, x, z) => q.box(x - 0.6, CEILING - 0.03, z - 0.3, x + 0.6, CEILING - 0.01, z + 0.3, '#ffffff');
+    // Gang
+    floor(p, '#e4e4ec');
+    b.quad([p.x0, CEILING, p.z0], [p.x1, CEILING, p.z0], [p.x1, CEILING, p.z1], [p.x0, CEILING, p.z1], '#dfe1e6');
+    wall(p.x1, p.z1, p.x0, p.z1);
+    wall(p.x1, p.z0, p.x1, p.z1);
+    wall(p.x0, p.open.z0, p.x0, p.z0); wall(p.x0, p.open.z1, p.x0, p.open.z0, true); wall(p.x0, p.z1, p.x0, p.open.z1);
+    frame(p.x0, p.open.z0); frame(p.x0, p.open.z1);
+    let x = p.x0;
+    for (const { open: o } of wings) { wall(x, p.z0, o.x0, p.z0); wall(o.x0, p.z0, o.x1, p.z0, true); frame(o.x0, p.z0); frame(o.x1, p.z0); x = o.x1; }
+    wall(x, p.z0, p.x1, p.z0);
+    for (let l = p.x0 + 1.6; l < p.x1 - 0.6; l += 3) lamp(b, l, (p.z0 + p.z1) / 2);
+    this.sign('WEITERE ABTEILUNGEN', 2.5, 0.32, '#1546b8', '#ffd21f', p.x0 - 0.02, 2.6, (p.open.z0 + p.open.z1) / 2, -Math.PI / 2, g);
+    this.sign('ZURÜCK ZUM LADEN', 2.3, 0.32, '#1546b8', '#ffd21f', p.x0 + 0.02, 2.6, (p.open.z0 + p.open.z1) / 2, Math.PI / 2, g);
+    for (const w of wings) {
+      const { open: o } = w, cx = (o.x0 + o.x1) / 2, W = o.x1 - o.x0;
+      if (w.closed) {
+        for (let y = 0; y < 2.42; y += 0.11) b.quad([o.x0, y, p.z0 - 0.01], [o.x1, y, p.z0 - 0.01], [o.x1, y + 0.11, p.z0 - 0.01], [o.x0, y + 0.11, p.z0 - 0.01], '#a4abb8', [0.62, 0.62, 1, 1]);
+        const s = this.sign('GESCHLOSSEN', 1.9, 0.46, '#c8202f', '#ffffff', cx, 1.5, p.z0 + 0.02, 0, g);
+        this.act(s, { title: 'Geschlossen', sub: 'Für dein Plex-Konto nicht freigegeben' }, () => {}, 4);
+        continue;
+      }
+      const { bg } = DEPT[w.dept];
+      this.sign(w.title.toUpperCase(), Math.min(4.4, W), 0.36, bg, '#ffffff', cx, 2.6, p.z0 + 0.02, 0, g);
+      this.sign(w.title.toUpperCase(), 1.7, 0.3, bg, '#ffffff', o.x0 - 0.02, 2.95, p.z0 + 0.95, -Math.PI / 2, g);
+      this.sign(w.title.toUpperCase(), 1.7, 0.3, bg, '#ffffff', o.x0 + 0.02, 2.95, p.z0 + 0.95, Math.PI / 2, g);
+      this.wing(w, floor, lamp);
+    }
+    this.add(b.build(), basic({ vertexColors: true }), 0, 0, 0, 0, g);
+    // Plakate gegenueber den Eingaengen
+    for (const w of wings) if (!w.closed) for (let x = w.open.x0 + 0.8; x < w.open.x1 - 0.5; x += 2.1) this.poster(w, 0.92, 1.38, x, 1.5, p.z1 - 0.02, Math.PI, g);
+  }
+  poster(w, W, H, x, y, z, ry, g) {
+    const it = w.posters.splice(Math.floor(Math.random() * w.posters.length), 1)[0];
+    if (!it) return;
+    const m = this.add(new THREE.PlaneGeometry(W, H), basic({ color: '#444' }), x, y, z, ry, g);
+    m.userData.poster = it;
+    this.store.posters.push(m);
+  }
+  wing(w, floor, lamp) {
+    const r = w.room, b = new Builder(), { bg } = DEPT[w.dept], g = (w.group = new THREE.Group());
+    this.annexes.add(g);
+    const wall = (...a) => this.store.wall(b, ...a, false, bg, '#ffffff');
+    wall(r.x0, r.z0, r.x1, r.z0); wall(r.x0, r.z1, r.x0, r.z0); wall(r.x1, r.z0, r.x1, r.z1);
+    wall(w.open.x0, r.z1, r.x0, r.z1); wall(r.x1, r.z1, w.open.x1, r.z1);
+    this.store.wall(b, w.open.x1, r.z1, w.open.x0, r.z1, true, bg, '#ffffff');
+    b.quad([r.x0, CEILING, r.z0], [r.x1, CEILING, r.z0], [r.x1, CEILING, r.z1], [r.x0, CEILING, r.z1], '#dfe1e6');
+    for (const o of w.gondolas) {
+      b.box(o.x - 0.42, 0, o.z, o.x + 0.42, 1.79, o.z + 0.035, bg);
+      b.box(o.x - 0.42, 0, o.z - o.len - 0.035, o.x + 0.42, 1.79, o.z - o.len, bg);
+      this.poster(w, 0.54, 0.81, o.x, 1.12, o.z + 0.04, 0, g);
+    }
+    for (const a of w.aisles) for (let z = r.z1 - 1; z > r.z0 + 0.6; z -= 2.4) lamp(b, a.x, z);
+    this.add(b.build(), basic({ vertexColors: true }), 0, 0, 0, 0, g);
+    floor({ ...r, group: g }, new THREE.Color(bg).lerp(new THREE.Color('#ffffff'), 0.72));
   }
 
   // ---------------- Meine Sammlung ----------------
@@ -390,6 +459,13 @@ export class Extras {
     this.kino.visible = this.inKino = inside(this.plan.kino.room);
     this.lager.visible = this.inLager = inside(this.plan.lager.room);
     this.archive.visible = this.inArchive = inside(this.plan.archive.room);
+    if (!this.annexes) return;
+    this.annexes.visible = !this.inKino && !this.inLager && !this.inArchive;
+    // Nacheinander einraeumen, die Abteilung vor einem zuerst
+    const now = performance.now(), todo = this.store.covers && this.plan.wings.filter((w) => !w.closed && !w.built);
+    if (!todo?.length) return;
+    const here = todo.find((w) => inside(w.room));
+    if (here || now > (this.nextWing ??= now + 1500)) this.store.openWing(here || todo[0], true);
   }
   update(now, dt) {
     const c = this.store.controls;

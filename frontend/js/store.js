@@ -63,10 +63,10 @@ export class Store {
   }
 
   // ---------------- Aufbau ----------------
-  build(items, watchlist, onWatchlist, serverName) {
+  build(all, watchlist, onWatchlist, serverName, libs, areas) {
     this.serverName = (serverName || '').trim().toLocaleUpperCase('de');
     this.dispose();
-    const plan = planStore(items, watchlist);
+    const plan = planStore(all, watchlist, libs, areas), { items } = plan; // items: nur der Hauptraum
     this.plan = plan;
     this.items = items;
     const scene = new THREE.Scene();
@@ -89,7 +89,7 @@ export class Store {
     this.fillBin(plan, items);
     const small = matchMedia('(pointer: coarse)').matches;
     this.covers = new Covers(scene, this.renderer, { onWatchlist, maxBays: small ? 18 : 44, maxAniso: this.aniso });
-    this.covers.setBays(plan.bays);
+    this.covers.setBays(plan.bays, plan.allBays);
     this.controls.colliders = plan.colliders;
     this.controls.zones = plan.zones;
     this.controls.seat = null;
@@ -124,7 +124,13 @@ export class Store {
   }
   tex(c, o) { return T.toTexture(c, { aniso: this.aniso, ...o }); }
 
-  buildRoom({ room, gondolas, wlBays, bays, counter, aisles }) {
+  // Wand: creme, blauer Sockel, gelb-blaue Streifen, oben etwas dunkler. over: nur der Sturz ueber einer Oeffnung
+  wall(b, ax, az, bx, bz, over, band = '#1546b8', line = '#ffcc1a') {
+    const strip = (y0, y1, col, s0 = 1, s1 = 1) => b.quad([ax, y0, az], [bx, y0, bz], [bx, y1, bz], [ax, y1, az], col, [s0, s0, s1, s1]);
+    if (!over) { strip(0, 0.14, '#142a63'); strip(0.14, 0.9, '#d8d5ca', 0.8, 1); strip(0.9, 2.3, '#f0ecdf'); }
+    strip(2.3, 2.42, line); strip(2.42, 2.78, band); strip(2.78, 2.84, line); strip(2.84, CEILING, '#f0ecdf', 1, 0.82);
+  }
+  buildRoom({ room, gondolas, wlBays, bays, counter, aisles, passage }) {
     const { x0, x1, z0, z1 } = room, W = x1 - x0, D = z1 - z0, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
     const lobby = 2.4; // ab hier Vinylboden statt Teppich
     const floor = (za, zb, c, size) => {
@@ -159,7 +165,7 @@ export class Store {
     blob(x0 + 3, x0 + 3.9, z1 - 2.9, z1 - 2);
     for (const w of wlBays) blob(w.x === x0 ? x0 : x1 - BAY_D, w.x === x0 ? x0 + BAY_D : x1, w.z - 0.5, w.z + 0.5);
     blob(x0, x1, z0 - 0.3, z0 + 0.02); blob(x0, x1, z1 - 0.02, z1 + 0.3);
-    blob(x0 - 0.3, x0 + 0.02, z0, z1); blob(x1 - 0.02, x1 + 0.3, z0, z1);
+    blob(x0 - 0.3, x0 + 0.02, z0, z1); blob(x1 - 0.02, x1 + 0.3, passage ? passage.open.z1 : z0, z1);
     const feat = bays.filter((b) => b.feature && b.rot === 0 && !b.annex);
     const tb = bays.filter((b) => b.dept === 'theme');
     if (tb.length) blob(x1 - BAY_D, x1, -3.3, -0.3);
@@ -181,16 +187,13 @@ export class Store {
     lamp.frustumCulled = false;
     this.world.add(lamp);
 
-    // Waende: creme, blauer Sockel, gelb-blaue Streifen, oben etwas dunkler
     const b = new Builder();
-    const wall = (ax, az, bx, bz) => {
-      const strip = (y0, y1, col, s0 = 1, s1 = 1) => b.quad([ax, y0, az], [bx, y0, bz], [bx, y1, bz], [ax, y1, az], col, [s0, s0, s1, s1]);
-      strip(0, 0.14, '#142a63'); strip(0.14, 0.9, '#d8d5ca', 0.8, 1); strip(0.9, 2.3, '#f0ecdf');
-      strip(2.3, 2.42, '#ffcc1a'); strip(2.42, 2.78, '#1546b8'); strip(2.78, 2.84, '#ffcc1a'); strip(2.84, CEILING, '#f0ecdf', 1, 0.82);
-    };
-    wall(x0, z0, x1, z0); // hinten
-    wall(x0, z1, x0, z0); // links
-    wall(x1, z0, x1, z1); // rechts
+    this.wall(b, x0, z0, x1, z0); // hinten
+    this.wall(b, x0, z1, x0, z0); // links
+    if (passage) { // rechts, hinten offen zu den weiteren Abteilungen
+      const { open: o } = passage;
+      this.wall(b, x1, z0, x1, o.z0); this.wall(b, x1, o.z0, x1, o.z1, true); this.wall(b, x1, o.z1, x1, z1);
+    } else this.wall(b, x1, z0, x1, z1);
     this.add(b.build(), basic({ vertexColors: true }));
   }
   lampSpots(room, aisles) {
@@ -201,8 +204,9 @@ export class Store {
     return spots;
   }
 
-  buildShelves({ bays, gondolas }) {
+  buildShelves({ bays, gondolas }, parent = this.world) {
     const lips = { movie: '#1546b8', show: '#b3182d', watchlist: '#ffcc1a', fresh: '#e8481c', best: '#0b7a5b', theme: '#6b2fa0', lager: '#5a4a32' };
+    for (const b of bays) lips[b.dept] ||= DEPT[b.dept].bg;
     for (const dept of Object.keys(lips)) {
       const list = bays.filter((b) => b.dept === dept);
       if (!list.length) continue;
@@ -220,8 +224,9 @@ export class Store {
       const m = new THREE.InstancedMesh(b.build(), new THREE.MeshLambertMaterial({ vertexColors: true }), list.length);
       list.forEach((bay, i) => m.setMatrixAt(i, new THREE.Matrix4().makeRotationY(bay.rot).setPosition(bay.x, 0, bay.z)));
       m.frustumCulled = false;
-      this.world.add(m);
+      parent.add(m);
     }
+    if (parent !== this.world) return;
     // Stirnseiten der Gondeln
     const e = new Builder();
     for (const g of gondolas) {
@@ -233,6 +238,27 @@ export class Store {
   }
 
   buildSigns({ bays, aisles, room, depts, totals }) {
+    this.buildHeads(bays);
+    this.buildAisleSigns(aisles);
+    const cx = (room.x0 + room.x1) / 2;
+    const word = (text, bg, fg) => this.tex(T.signCanvas(1024, 128, bg, fg, (g, w, h) => { T.fitText(g, text, w - 40, 104); g.fillText(text, w / 2, h / 2 + 6); }));
+    const nf = new Intl.NumberFormat('de');
+    if (totals.movie + totals.show) {
+      const stock = [totals.movie && `${nf.format(totals.movie)} Filme`, totals.show && `${nf.format(totals.show)} Serien`].filter(Boolean).join('  ·  ');
+      this.plane(5.6, 0.7, word(stock.toUpperCase(), '#1546b8', '#ffd21f'), cx, 2.62, room.z0 + 0.03);
+    }
+    this.plane(2.9, 0.36, word('MEINE MERKLISTE', '#1546b8', '#ffd21f'), room.x0 + 0.02, 2.6, 1.5, Math.PI / 2);
+    // Abteilungsnamen an der Decke, wenn es beide gibt
+    if (depts.length > 1) for (const d of depts) {
+      const gs = this.plan.gondolas.filter((g) => g.dept === d.dept);
+      const x = (gs[0].x + gs[gs.length - 1].x) / 2;
+      const t = word(DEPT[d.dept].name.toUpperCase(), DEPT[d.dept].bg, DEPT[d.dept].fg);
+      this.plane(3.2, 0.4, t, x, 3.02, 1.5);
+      this.plane(3.2, 0.4, t, x, 3.02, 1.48, Math.PI);
+    }
+  }
+
+  buildHeads(bays, parent = this.world) {
     // Kopfschilder: 128 je Textur, damit auch hunderte Regale billig bleiben
     const list = bays.filter((b) => b.title);
     for (let p = 0; p < list.length; p += 64) {
@@ -252,8 +278,10 @@ export class Store {
         geo.quad(at(-0.5, BAY_H, 0.051), at(0.5, BAY_H, 0.051), at(0.5, BAY_H + 0.17, 0.051), at(-0.5, BAY_H + 0.17, 0.051), '#fff', undefined,
           [X / 2048, 1 - (Y + 87) / 1408, (X + 512) / 2048, 1 - (Y + 1) / 1408]);
       });
-      this.add(geo.build(), basic({ map: this.tex(c) }));
+      parent.add(new THREE.Mesh(geo.build(), basic({ map: this.tex(c) })));
     }
+  }
+  buildAisleSigns(aisles, parent = this.world) {
     // Haengende Gangschilder, von vorn und hinten lesbar
     const wire = new Builder();
     aisles.forEach((a, i) => {
@@ -268,31 +296,28 @@ export class Store {
           g.fillText(n, 160, h / 2 + (k - (names.length - 1) / 2) * step + 4);
         });
       });
-      const t = this.tex(c);
-      this.plane(1.44, 0.9, t, a.x, 2.52, -0.35);
-      this.plane(1.44, 0.9, t, a.x, 2.52, -0.37, Math.PI);
-      for (const s of [-0.6, 0.6]) wire.box(a.x + s - 0.004, 2.97, -0.364, a.x + s + 0.004, CEILING, -0.356, '#666');
+      const t = this.tex(c), z = a.z || 0;
+      const put = (dz, ry) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(1.44, 0.9), basic({ map: t })); m.position.set(a.x, 2.52, z + dz); m.rotation.y = ry; parent.add(m); };
+      put(-0.35, 0);
+      put(-0.37, Math.PI);
+      for (const s of [-0.6, 0.6]) wire.box(a.x + s - 0.004, 2.97, z - 0.364, a.x + s + 0.004, CEILING, z - 0.356, '#666');
     });
-    this.add(wire.build(), basic({ vertexColors: true }));
-
-    const cx = (room.x0 + room.x1) / 2;
-    const word = (text, bg, fg) => this.tex(T.signCanvas(1024, 128, bg, fg, (g, w, h) => { T.fitText(g, text, w - 40, 104); g.fillText(text, w / 2, h / 2 + 6); }));
-    const nf = new Intl.NumberFormat('de');
-    if (totals.movie + totals.show) {
-      const stock = [totals.movie && `${nf.format(totals.movie)} Filme`, totals.show && `${nf.format(totals.show)} Serien`].filter(Boolean).join('  ·  ');
-      this.plane(5.6, 0.7, word(stock.toUpperCase(), '#1546b8', '#ffd21f'), cx, 2.62, room.z0 + 0.03);
-    }
-    this.plane(2.9, 0.36, word('MEINE MERKLISTE', '#1546b8', '#ffd21f'), room.x0 + 0.02, 2.6, 1.5, Math.PI / 2);
-    // Abteilungsnamen an der Decke, wenn es beide gibt
-    if (depts.length > 1) for (const d of depts) {
-      const gs = this.plan.gondolas.filter((g) => g.dept === d.dept);
-      const x = (gs[0].x + gs[gs.length - 1].x) / 2;
-      const t = word(DEPT[d.dept].name.toUpperCase(), DEPT[d.dept].bg, DEPT[d.dept].fg);
-      this.plane(3.2, 0.4, t, x, 3.02, 1.5);
-      this.plane(3.2, 0.4, t, x, 3.02, 1.48, Math.PI);
-    }
+    parent.add(new THREE.Mesh(wire.build(), basic({ vertexColors: true })));
   }
-
+  // Abteilung einraeumen: der Reihe nach kurz nach dem Betreten des Ladens
+  // step: nur ein kleines Stueck je Bild, damit nichts ruckelt
+  openWing(w, step) {
+    if (!w || w.closed || w.built) return;
+    w.steps ||= [
+      () => this.buildShelves(w, w.group),
+      ...Array.from({ length: Math.ceil(w.bays.length / 64) }, (_, i) => () => this.buildHeads(w.bays.slice(i * 64, i * 64 + 64), w.group)),
+      () => this.buildAisleSigns(w.aisles, w.group),
+      ...Array.from({ length: Math.ceil(w.bays.length / 10) }, (_, i) => () => this.covers.addBays(w.bays.slice(i * 10, i * 10 + 10))),
+    ];
+    do w.steps.shift()(); while (!step && w.steps.length);
+    w.group.traverse((o) => { if (o.material?.map) this.renderer.initTexture(o.material.map); }); // schon jetzt auf die Grafikkarte
+    w.built = !w.steps.length;
+  }
   buildFront({ room, counter }) {
     const { x0, x1, z1 } = room, W = x1 - x0, cx = (x0 + x1) / 2;
     const b = new Builder();
@@ -386,7 +411,7 @@ export class Store {
     // Seitenwaende
     for (let z = 4.4; z > room.z0 + 1; z -= 2.3) {
       const free = (x) => !bays.some((b) => b.feature && b.x === x && Math.abs(b.z - z) < 1.05);
-      if (free(room.x1) && z < -0.2) put(0.92, 1.38, room.x1, 1.5, z, -Math.PI / 2);
+      if (free(room.x1) && z < -0.2 && !(this.plan.passage && z < this.plan.passage.open.z1 + 0.7)) put(0.92, 1.38, room.x1, 1.5, z, -Math.PI / 2);
       if (free(room.x0) && z < 3.2) put(0.92, 1.38, room.x0, 1.5, z, Math.PI / 2);
     }
     // Rueckwand neben den Neuheiten
@@ -833,6 +858,7 @@ export class Store {
   mark(item) {
     const f = this.find(item);
     if (!f) return;
+    if (f.bay.wing) this.openWing(this.plan.wings.find((w) => w.key === f.bay.wing));
     const m = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.17, 16).rotateX(Math.PI), basic({ color: '#ffd21f', depthTest: false, transparent: true }));
     m.renderOrder = 5;
     m.position.setFromMatrixPosition(f.bay.matrices[f.i]);
@@ -965,7 +991,7 @@ export class Store {
     const v = p ? new THREE.Vector2((p.x / innerWidth) * 2 - 1, 1 - (p.y / innerHeight) * 2) : new THREE.Vector2();
     this.ray.setFromCamera(v, this.camera);
     const c = this.camera.position;
-    const near = this.plan.bays.filter((b) => b.mesh && Math.hypot(b.x - c.x, b.z - c.z) < REACH + 1).map((b) => b.mesh);
+    const near = this.covers.bays.filter((b) => b.mesh && Math.hypot(b.x - c.x, b.z - c.z) < REACH + 1).map((b) => b.mesh);
     if (this.hover) { this.gap.matrixWorld.copy(this.hover.home); near.push(this.gap); }
     this.ray.far = 16; // Verkaeufer und Fernseher gehen auch ueber den Tresen
     const hit = this.ray.intersectObjects([...near, ...this.posters, ...this.targets, this.bin], false)[0];
@@ -1057,12 +1083,12 @@ export class Store {
     return { x, z, yaw: bay.rot, pitch: Math.atan2(p.y - EYE, dist) };
   }
   find(item) {
-    for (const b of this.plan.bays) {
+    for (const b of this.plan.allBays) {
       if (b.feature && !item.discover) continue;
       const i = b.items.indexOf(item);
       if (i >= 0) return { bay: b, i };
     }
-    for (const b of this.plan.bays) { const i = b.items.indexOf(item); if (i >= 0) return { bay: b, i }; }
+    for (const b of this.plan.allBays) { const i = b.items.indexOf(item); if (i >= 0) return { bay: b, i }; }
     return null;
   }
   updateWatchlist(list, guid) {

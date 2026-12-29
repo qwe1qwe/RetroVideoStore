@@ -46,10 +46,15 @@ export class Covers {
     this.ready = []; // fertige Bilder, warten auf das Hochladen
     this.nextScan = 0;
   }
-  setBays(bays) {
+  // Weitere Abteilungen kommen nach und nach dazu, Platz fuer ihre Huellen ist aber schon da
+  addBays(bays) {
+    this.bays = [...this.bays, ...bays];
+    for (const b of bays) this.buildBay(b);
+  }
+  setBays(bays, all = bays) {
     this.bays = bays;
     // Sonderregale koennen sich spaeter noch fuellen (Merkliste)
-    const total = bays.reduce((n, b) => n + (b.feature ? PER_BAY : b.items.length), 0);
+    const total = all.reduce((n, b) => n + (b.feature ? PER_BAY : b.items.length), 0);
     const box = new THREE.BoxGeometry(COVER_W, COVER_H, COVER_T);
     // Vorderseite weglassen, die zeichnet das Cover
     this.cases = new THREE.InstancedMesh(box, new THREE.MeshLambertMaterial({ color: 0x23242c }), total + 50);

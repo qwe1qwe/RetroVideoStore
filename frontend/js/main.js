@@ -255,7 +255,7 @@ function runSearch() {
     const u = coverUrl(it, 88, 132);
     return node('li', {}, node('button', { onclick: () => goToItem(it) },
       u ? node('img', { src: u, loading: 'lazy', alt: '' }) : node('span', { className: 'ph' }),
-      node('span', {}, node('b', { textContent: it.title }), node('small', { textContent: [it.year, it.type === 'show' ? 'Serie' : 'Film', (it.genres || [])[0]].filter(Boolean).join('  ·  ') }))));
+      node('span', {}, node('b', { textContent: it.title }), node('small', { textContent: [it.year, it.type === 'show' ? 'Serie' : 'Film', (it.genres || [])[0], wingOf(it)].filter(Boolean).join('  ·  ') }))));
   });
   if (!rows.length) rows.push(node('li', { className: 'none', textContent: 'Diesen Titel gibt es in deiner Bibliothek nicht.' }));
   else if (hits.length > 60) rows.push(node('li', { className: 'none', textContent: `und ${hits.length - 60} weitere, bitte genauer suchen` }));
@@ -271,9 +271,15 @@ function goToBay(bay) {
   travel(store.spotFor(bay));
 }
 let mapScale;
+// Ausschnitt des Plans: Hauptraum samt Abteilungen (gesperrte nur angedeutet)
+function planArea() {
+  const { room, wings, passage } = store.plan, rooms = [room, ...(passage ? [passage] : []), ...wings.map((w) => (w.closed ? { ...w.room, z0: w.room.z1 - 5, closed: true } : w.room))];
+  return { rooms, x0: room.x0, x1: Math.max(...rooms.map((r) => r.x1)), z0: Math.min(...rooms.map((r) => r.z0)), z1: room.z1 };
+}
+const planBays = () => store.plan.allBays.filter((b) => !b.annex || b.wing);
 function drawPlan() {
-  const { room, counter, depts, theme, kino } = store.plan;
-  const bays = store.plan.bays.filter((b) => !b.annex);
+  const room = planArea(), { counter, depts, theme, kino } = store.plan;
+  const bays = planBays();
   const c = $('#map'), W = room.x1 - room.x0, D = room.z1 - room.z0;
   const width = c.clientWidth || 860, dpr = devicePixelRatio || 1;
   const k = Math.min(width / W, 420 / D);
@@ -285,7 +291,10 @@ function drawPlan() {
   const g = c.getContext('2d');
   g.scale(dpr, dpr);
   const X = (x) => ox + (x - room.x0) * k, Z = (z) => (z - room.z0) * k;
-  g.fillStyle = '#fffdf6'; g.fillRect(ox, 0, W * k, D * k);
+  for (const r of room.rooms) {
+    g.fillStyle = r.closed ? '#b9bfcd' : '#fffdf6'; g.fillRect(X(r.x0), Z(r.z0), (r.x1 - r.x0) * k, (r.z1 - r.z0) * k);
+    if (r.closed) { g.fillStyle = '#5b6275'; g.font = "600 12px 'Barlow Condensed'"; g.textAlign = 'center'; g.fillText('Geschlossen', X((r.x0 + r.x1) / 2), Z((r.z0 + r.z1) / 2) + 4, (r.x1 - r.x0) * k - 4); }
+  }
   for (const b of bays) {
     g.fillStyle = b.items.length ? DEPT[b.dept].bg : '#cfd4e2';
     const s = Math.sin(b.rot), d = BAY_D * k;
@@ -302,7 +311,7 @@ function drawPlan() {
   g.restore();
   const box = $('#genres');
   box.replaceChildren();
-  const to = (dept) => () => goToBay(bays.find((b) => b.dept === dept));
+  const to = (dept) => () => goToBay(bays.find((b) => b.dept === dept && !b.wing));
   box.append(node('h3', { textContent: 'Besonderes' }), node('div', {},
     theme ? node('button', { onclick: to('theme') }, 'Thema der Woche', node('span', { textContent: theme.title })) : '',
     node('button', { onclick: to('fresh') }, 'Neu eingetroffen'), node('button', { onclick: to('best') }, 'Bestbewertet'),
@@ -314,9 +323,15 @@ function drawPlan() {
       node('div', {}, ...d.groups.map((gr) => node('button', { onclick: () => goToBay(bays.find((b) => !b.feature && b.dept === d.dept && b.title === gr.title)) },
         gr.title, node('span', { textContent: gr.list.length.toLocaleString('de') })))));
   }
+  for (const f of store.plan.wings) {
+    if (f.closed) continue;
+    box.append(node('h3', { textContent: `${f.title}: ${f.total.toLocaleString('de')}` }),
+      node('div', {}, ...f.groups.map((gr) => node('button', { onclick: () => goToBay(f.bays.find((b) => !b.feature && b.title === gr.title)) },
+        gr.title, node('span', { textContent: gr.list.length.toLocaleString('de') })))));
+  }
 }
 $('#map').addEventListener('click', (e) => {
-  const { room } = store.plan, bays = store.plan.bays.filter((b) => !b.annex);
+  const room = planArea(), bays = planBays();
   const x = (e.offsetX - mapScale.ox) / mapScale.k + room.x0, z = e.offsetY / mapScale.k + room.z0;
   const mid = (b) => Math.hypot(b.x + (Math.sin(b.rot) * BAY_D) / 2 - x, b.z + (Math.cos(b.rot) * BAY_D) / 2 - z);
   goToBay(bays.reduce((a, b) => (mid(b) < mid(a) ? b : a)));
@@ -369,6 +384,9 @@ async function askServer(text) {
   $('#login-servers').replaceChildren(...serverList(servers, () => { $('#login-servers').replaceChildren(); enter(); }));
   return true;
 }
+// ---------------- Weitere Abteilungen ----------------
+const wingOf = (it) => { const l = S.libs?.get(it.lib); return l && !l.main ? l.title : null; };
+const wingAt = (p) => store.plan.wings.find(({ room: r }) => p.x > r.x0 && p.x < r.x1 && p.z > r.z0 && p.z < r.z1);
 async function drawServers() {
   $('#servers').replaceChildren(node('li', { className: 'none', textContent: 'Läden werden gesucht' }));
   try {
@@ -426,15 +444,18 @@ async function enter() {
       api('/api/library'),
       api('/api/watchlist/items').catch(() => { toast('Die Merkliste konnte nicht geladen werden'); return { items: [] }; }),
     ]);
+    const { areas } = await api('/api/areas').catch(() => ({ areas: [] }));
     S.serverId = st.serverId;
     S.me = (st.user?.username || 'Gast').split('@')[0];
     S.items = lib.items;
-    S.byGuid = new Map(S.items.filter((i) => i.plexGuid).map((i) => [i.plexGuid, i]));
+    S.libs = new Map(lib.libs.map((l) => [l.key, l]));
+    // Steht ein Titel in mehreren Bibliotheken, zaehlt der Hauptraum
+    S.byGuid = new Map(S.items.filter((i) => i.plexGuid).reverse().map((i) => [i.plexGuid, i]));
     // Vorgemerkte Titel aus der eigenen Bibliothek mit deren Daten zeigen
     S.watch = wl.items.map((w) => S.byGuid.get(w.plexGuid) || w);
     setWatch();
     if (!S.items.length) throw new Error('empty');
-    store.build(S.items, S.watch, onWatchlist, st.server);
+    store.build(S.items, S.watch, onWatchlist, st.server, lib.libs, areas);
   } catch (e) {
     $('#login-status').textContent = e.message === 'empty' ? 'In deinem Plex gibt es keine Film- oder Serien-Bibliothek.' : 'Deine Bibliothek konnte nicht geladen werden. Läuft dein Plex-Server?';
     btn.textContent = 'Neu anmelden';
@@ -694,7 +715,7 @@ function filmSearch() {
   $('#film-hits').replaceChildren(...(hits.length ? hits.map((it) => {
     const u = coverUrl(it, 200, 300);
     return node('li', {}, u ? node('img', { src: u, loading: 'lazy', alt: '' }) : node('span', { className: 'ph' }),
-      node('span', {}, node('b', { textContent: it.title }), node('small', { textContent: [it.year, it.type === 'show' ? 'Serie' : 'Film'].filter(Boolean).join('  ·  ') })),
+      node('span', {}, node('b', { textContent: it.title }), node('small', { textContent: [it.year, it.type === 'show' ? 'Serie' : 'Film', wingOf(it)].filter(Boolean).join('  ·  ') })),
       btn(it.type === 'show' ? 'Folge wählen' : 'Vorführen', () => pickFilm(it)));
   }) : [node('li', { className: 'none', textContent: 'Diesen Titel gibt es in deiner Bibliothek nicht.' })]));
 }
@@ -771,6 +792,12 @@ function padPanel(b) {
   else if (['up', 'down', 'left', 'right'].includes(b)) moveFocus($('.sheet'), b);
 }
 
+function whereabouts(p, item) {
+  if (p.pos?.v) return 'in der eigenen Sammlung';
+  const w = p.pos && wingAt(p.pos);
+  if (w?.closed) return 'in einer Abteilung, die für dich geschlossen ist';
+  return (item ? `schaut sich „${item.title}“ an` : 'stöbert') + (w ? ` in „${w.title}“` : '');
+}
 // Tab halten: wer ist gerade da?
 function drawRoster() {
   const all = [...net.peers.values()];
@@ -778,7 +805,7 @@ function drawRoster() {
     node('li', {}, node('b', { textContent: S.me }), node('span', { textContent: 'du' })),
     ...all.map((p) => {
       const item = S.byKey.get(p.pos?.h);
-      return node('li', {}, node('b', { textContent: p.name }), node('span', { textContent: p.pos?.v ? 'in der eigenen Sammlung' : item ? `schaut sich „${item.title}“ an` : 'stöbert' }));
+      return node('li', {}, node('b', { textContent: p.name }), node('span', { textContent: whereabouts(p, item) }));
     })));
 }
 let rosterT;
@@ -794,14 +821,18 @@ function drawPeople() {
   const list = [...net.peers.values()];
   $('#people').replaceChildren(...(list.length ? list.map((p) => {
     const item = S.byKey.get(p.pos?.h);
-    return node('li', {}, node('span', {}, node('b', { textContent: p.name }), node('small', { textContent: p.pos?.v ? 'in der eigenen Sammlung' : item ? `schaut sich „${item.title}“ an` : 'stöbert' })),
+    return node('li', {}, node('span', {}, node('b', { textContent: p.name }), node('small', { textContent: whereabouts(p, item) })),
       node('button', { className: 'btn', textContent: 'Hingehen', disabled: !p.pos || !!p.pos.v, onclick: () => goToPerson(p) }));
   }) : [node('li', { className: 'none', textContent: 'Gerade bist nur du hier. Wer sich mit Zugriff auf denselben Plex-Server anmeldet, taucht im Laden auf.' })]));
 }
 // Neben die Person stellen, auf einen freien Platz, Blick zu ihr
 function goToPerson(p) {
   closePanel(true);
-  const { x, z, y } = p.pos;
+  const { x, z, y } = p.pos, w = wingAt(p.pos);
+  if (w?.closed) {
+    toast('Diese Abteilung ist für dein Plex-Konto geschlossen');
+    return travel({ x: (w.open.x0 + w.open.x1) / 2, z: w.room.z1 + 1.8, yaw: 0 });
+  }
   for (const a of [0, 0.9, -0.9, 1.8, -1.8, Math.PI]) {
     const nx = x - Math.sin(y + a) * 1.3, nz = z - Math.cos(y + a) * 1.3;
     if (!store.controls.blocked(nx, nz)) return travel({ x: nx, z: nz, yaw: Math.atan2(nx - x, nz - z) });

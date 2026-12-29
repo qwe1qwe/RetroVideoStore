@@ -39,18 +39,18 @@ function chunk(list, title, dept) {
 }
 
 // Jeder Titel steht genau einmal: beim ersten Genre, das genug Titel fuer ein Regal hat.
-function groupByGenre(items) {
+function groupByGenre(items, rest = 'Weitere') {
   const count = new Map();
   for (const it of items) for (const g of it.genres || []) count.set(g, (count.get(g) || 0) + 1);
   const groups = new Map();
   const small = Math.min(8, items.length / 10);
   for (const it of items) {
-    const g = (it.genres || []).find((x) => count.get(x) >= small) || 'Weitere';
+    const g = (it.genres || []).find((x) => count.get(x) >= small) || rest;
     if (!groups.has(g)) groups.set(g, []);
     groups.get(g).push(it);
   }
   return [...groups.entries()]
-    .sort((a, b) => (a[0] === 'Weitere') - (b[0] === 'Weitere') || collator.compare(a[0], b[0]))
+    .sort((a, b) => (a[0] === rest) - (b[0] === rest) || collator.compare(a[0], b[0]))
     .map(([title, list]) => ({ title, list: list.sort((a, b) => collator.compare(sortKey(a), sortKey(b))) }));
 }
 
@@ -176,7 +176,59 @@ function planArchive(items, mid, front) {
   };
 }
 
-export function planStore(items, watchlist) {
+// Weitere Bibliotheken: offene Abteilungen nebeneinander an einem Gang, der rechts hinten
+// aus dem Laden fuehrt. Platz und Breite gibt der Server vor, fuer alle gleich.
+const WING_COLORS = ['#0d7a6b', '#7a3b9c', '#b8541a', '#2f6d2f', '#9c2f5f', '#37568c', '#8a6a12', '#4b4b57'];
+const STEP = AISLE + BAY_D * 2;
+function planWing(area, n, lib, items, left, front) {
+  const width = (area.rows + 1) * STEP + 0.1, cx = left + width / 2;
+  const open = { x0: left + 0.5, x1: left + width - 0.5 };
+  // Gesperrt: hinter dem Rollgitter ist Platz, aber man sieht nichts davon
+  if (!lib || !items.length) return { closed: true, open, room: { x0: left, x1: left + width, z0: front - 55, z1: front }, bays: [], gondolas: [], aisles: [], colliders: [], groups: [] };
+  const dept = 'lib:' + lib.key;
+  DEPT[dept] = { name: lib.title, bg: WING_COLORS[n % WING_COLORS.length], fg: '#ffffff' };
+  const noGenres = !items.some((i) => i.genres?.length); // etwa Heimvideos
+  const groups = groupByGenre(items, noGenres ? lib.title : undefined);
+  const queue = groups.flatMap((g) => chunk(g.list, g.title, dept).map((b) => {
+    const from = initial(b.items[0]), to = initial(b.items[b.items.length - 1]);
+    return { ...b, range: from === to ? from : `${from} – ${to}` };
+  }));
+  const step = STEP, z0 = front - 2, bays = [], gondolas = [], colliders = [], aisles = [];
+  const side = Math.max(3, Math.ceil(queue.length / 2 / area.rows));
+  let x = 0;
+  while (queue.length) {
+    const len = Math.min(side, Math.ceil(queue.length / 2));
+    gondolas.push({ x, len, z: z0, dept });
+    const put = (z, rot) => bays.push({ items: [], title: '', range: '', dept, ...queue.shift(), x, z: z0 + z, rot, annex: true, wing: lib.key });
+    for (let i = 0; i < len; i++) put(-(len - i - 0.5), -Math.PI / 2);
+    for (let i = 0; i < len; i++) put(-(i + 0.5), Math.PI / 2);
+    x += step;
+  }
+  const shift = cx - (x - step) / 2;
+  for (const o of [...bays, ...gondolas]) o.x += shift;
+  for (let i = 0; i <= gondolas.length; i++) {
+    const l = gondolas[i - 1], r = gondolas[i], names = new Set();
+    for (const b of bays) if (b.title && ((l && b.x === l.x && b.rot > 0) || (r && b.x === r.x && b.rot < 0))) names.add(b.title);
+    if (names.size) aisles.push({ x: l ? l.x + step / 2 : r.x - step / 2, z: z0 + 0.5, names: [...names], dept });
+  }
+  for (const g of gondolas) colliders.push([g.x - BAY_D, g.x + BAY_D, z0 - g.len - 0.03, z0 + 0.03]);
+  const room = { x0: left, x1: left + width, z0: z0 - (gondolas[0]?.len || 1) - 3, z1: front };
+  // Neuzugaenge an der Rueckwand, sobald es sich lohnt
+  if (items.length > 60) {
+    const fresh = items.slice().sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
+    for (let i = 0; i < 3; i++) bays.push({ items: fresh.slice(i * PER_BAY, (i + 1) * PER_BAY), title: 'Neu eingetroffen', dept: 'fresh', range: '', x: cx - 1 + i, z: room.z0, rot: 0, feature: true, annex: true, wing: lib.key });
+    colliders.push([cx - 1.5, cx + 1.5, room.z0, room.z0 + BAY_D]);
+  }
+  return {
+    key: lib.key, title: lib.title, type: lib.type, total: items.length, dept, groups, bays, gondolas, aisles, colliders, room, posters: items.filter((i) => i.thumb),
+    open, spawn: { x: cx, z: front + 1.6, yaw: 0 },
+  };
+}
+
+export function planStore(all, watchlist, libs = [], areas = []) {
+  // Hauptraum: nur "Filme" und "Serien"
+  const others = new Set(libs.filter((l) => !l.main).map((l) => l.key));
+  const items = others.size ? all.filter((i) => !others.has(i.lib)) : all;
   const depts = ['movie', 'show']
     .map((dept) => {
       const list = items.filter((i) => i.type === dept);
@@ -237,6 +289,20 @@ export function planStore(items, watchlist) {
   }
   const room = { x0, x1, z0: -(depth + 3), z1: LOBBY };
 
+  // Gang zu den weiteren Abteilungen, rechts hinten durch die Wand
+  const wings = [];
+  let passage = null;
+  if (areas.length) {
+    let left = x1 + 0.8;
+    areas.forEach((a, n) => {
+      const w = planWing(a, n, a.key && libs.find((l) => l.key === a.key), a.key ? all.filter((i) => i.lib === a.key) : [], left, room.z0);
+      wings.push(w);
+      left = w.room.x1 + 0.3;
+    });
+    passage = { x0: x1, x1: left + 0.5, z0: room.z0, z1: room.z0 + 3.4, open: { z0: room.z0 + 0.4, z1: room.z0 + 3 } };
+  }
+  const paths = passage ? [passage, { x0: x1 - 1, x1: x1 + 1, ...passage.open }, ...wings.filter((w) => !w.closed).flatMap((w) => [w.room, { ...w.open, z0: room.z0 - 1, z1: room.z0 + 1 }])] : [];
+
   // Rueckwand: Neuheiten und Bestbewertete
   const wallN = Math.max(2, Math.min(4, Math.floor((x1 - x0 - 5) / 2)));
   const top = (cmp, n) => items.slice().sort(cmp).slice(0, n);
@@ -254,10 +320,10 @@ export function planStore(items, watchlist) {
   // Westwand: Merkliste. Ein paar Regale Reserve, damit Neues Platz hat.
   const wlMax = Math.floor(3 - room.z0 - 1);
   const wlBays = [];
-  for (let i = 0; i < Math.min(wlFrames, wlMax * 2 - 7); i++) {
+  for (let i = 0; i < Math.min(wlFrames, wlMax + (passage ? Math.max(0, Math.floor(-8 - room.z0)) : wlMax - 7)); i++) {
     // Linke Wand von vorn nach hinten, lange Listen gehen rechts weiter
     const right = i >= wlMax;
-    const b = { items: [], title: 'Meine Merkliste', dept: 'watchlist', range: '', x: right ? x1 : x0, z: right ? 3 - wlMax + (i - wlMax) + 0.5 : 3 - i - 0.5, rot: right ? -Math.PI / 2 : Math.PI / 2, feature: true };
+    const b = { items: [], title: 'Meine Merkliste', dept: 'watchlist', range: '', x: right ? x1 : x0, z: right ? (passage ? room.z0 + 4 : 3 - wlMax) + (i - wlMax) + 0.5 : 3 - i - 0.5, rot: right ? -Math.PI / 2 : Math.PI / 2, feature: true };
     bays.push(b);
     wlBays.push(b);
   }
@@ -290,7 +356,7 @@ export function planStore(items, watchlist) {
   collectorShelves(items, places.length).forEach((c, i) => {
     bays.push({ items: c.list, title: c.title, dept: 'lager', range: '', ...places[i], feature: true, annex: true });
   });
-  const archive = planArchive(items, mid, room.z0 - 60), ar = archive.room;
+  const archive = planArchive(all, mid, room.z0 - 60), ar = archive.room;
   bays.push(...archive.bays);
   Object.assign(archive, {
     door: { x: x0, z: 4.55, ry: Math.PI / 2 }, spawn: { x: mid, z: ar.z1 - 1.3, yaw: 0 },
@@ -327,12 +393,13 @@ export function planStore(items, watchlist) {
   colliders.push([arcade.x - 0.42, arcade.x + 0.42, arcade.z - 0.36, arcade.z + 0.36]);
   colliders.push([lr.x0, lr.x0 + 0.85, lr.z1 - 1.95, lr.z1 - 0.6], [lr.x1 - 0.85, lr.x1, lr.z1 - 1.8, lr.z1 - 0.5]);
   for (const z of rows) for (const s of [-1, 1]) colliders.push([mid + (s < 0 ? -3.32 : 0.76), mid + (s < 0 ? -0.76 : 3.32), z - 0.24, z + 0.27, 0.98]);
-  colliders.push(...archive.colliders);
+  colliders.push(...archive.colliders, ...wings.flatMap((w) => w.colliders));
   colliders.push([kr.x0 + 1, kr.x1 - 1, kr.z0, kr.z0 + 1.1, 0.35]);
   const spawnAisle = aisles.length ? aisles.reduce((a, b) => (Math.abs(b.x - mid) < Math.abs(a.x - mid) ? b : a)).x : mid;
   return {
-    theme, kino, lager, archive, arcade, zones: [room, kr, lr, ar],
-    bays, wlBays, gondolas, aisles, room, counter, colliders, depts, side,
+    items, wings, passage,
+    theme, kino, lager, archive, arcade, zones: [room, kr, lr, ar, ...paths],
+    bays, allBays: [...bays, ...wings.flatMap((w) => w.bays)], wlBays, gondolas, aisles, room, counter, colliders, depts, side,
     spawn: { x: spawnAisle, z: LOBBY - 1.6, yaw: 0 },
     totals: { movie: items.filter((i) => i.type === 'movie').length, show: items.filter((i) => i.type === 'show').length },
   };

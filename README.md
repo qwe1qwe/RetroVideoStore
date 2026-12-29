@@ -1,15 +1,23 @@
-# 🎬 Retro Video Store
+![Retro Video Store](docs/banner.jpg)
+
+# Retro Video Store
 
 Eine begehbare 3D-Videothek im Stil der 90er für deine Plex-Bibliothek. Du meldest dich mit
 deinem **Plex-Konto** an, läufst durch die Gänge und nimmst Filme aus dem Regal. Jeder Titel
 deiner Bibliothek steht wirklich im Laden, der Raum wächst mit der Sammlung.
+
+| Eigene Abteilung für jede Bibliothek | Kasse mit Verkäufer |
+|---|---|
+| ![Gang mit weiteren Abteilungen](docs/abteilungen.jpg) | ![Kasse bei Nacht](docs/kasse.jpg) |
+
+<sub>Bilder aus einem Testladen mit erfundenen Filmen</sub>
 
 ## Features
 
 - **Plex-PIN-Login** (OAuth-Flow über app.plex.tv, kein Token in der `.env` nötig)
 - **Auto-Discovery** deines Plex-Servers, optional per `PLEX_SERVER_URL` erzwingbar
 - **Echter 3D-Laden** (Three.js/WebGL): nach Genre und Alphabet sortierte Regale, Neuheiten,
-  Bestbewertete, Filmplakate, eigene Serien-Abteilung
+  Bestbewertete, Filmplakate, dazu eine Abteilung für jede weitere Bibliothek
 - **Hüllen in die Hand nehmen**, drehen, Rückseite lesen, Staffeln ansehen
 - **Echte Plex-Merkliste** als eigenes Regal, Änderungen gehen direkt in dein Plex-Konto
 - **Gesehen-Status**: gesehene Titel sind ausgegraut und tragen einen grünen Haken
@@ -73,8 +81,11 @@ Hülle antippen oder den Knopf „Nehmen“ drücken.
 
 ### Welche Bibliotheken?
 
-Für Filme wird die Plex-Bibliothek **Filme** verwendet, für Serien **Serien**. Gibt es sie
-nicht, nimmt der Store jeweils die erste passende.
+Alle Film- und Serien-Bibliotheken. Im Hauptraum stehen **Filme** und **Serien** (gibt es sie nicht,
+jeweils die erste passende). Jede weitere Bibliothek ist eine eigene Abteilung am Gang rechts hinten,
+so groß wie nötig. Der Laden ist für alle derselbe: Wer eine Bibliothek in Plex nicht sehen darf,
+steht dort vor einem geschlossenen Rollgitter ohne Namen. Eine Bibliothek taucht auf, sobald sich
+jemand mit Zugriff angemeldet hat. Musik- und Foto-Bibliotheken werden nicht angezeigt.
 
 ## Schnellstart
 
@@ -121,6 +132,7 @@ der Server-Discovery funktioniert meist auch mit gültigem Zertifikat.
     nie an den Browser gegeben; der Browser bekommt nur ein `sid`-Cookie)
 
   - `game.json` – Bestenliste und goldenes Ticket
+  - `areas.json` – Aufteilung des Ladens (Bibliotheken je Server)
   - `wishes.json` – Wünsche am Brett „Gesucht“ mit Plex-Namen
 
 Löschen von `./data/sessions.json` meldet alle wieder ab.

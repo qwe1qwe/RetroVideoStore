@@ -191,14 +191,18 @@ function pickSection(sections, type) {
   return list.find((s) => (s.title || '').trim().toLowerCase() === PREFERRED[type]) || list[0];
 }
 
-// Kompletter, schlanker Index der Film- und der Serien-Bibliothek.
+// Kompletter, schlanker Index aller Film- und Serien-Bibliotheken, die das Konto sehen darf.
 // Der Laden braucht jeden Titel, Details kommen spaeter ueber getMetadata.
 export async function getLibrary(base, token, clientId) {
   const all = await getSections(base, token, clientId);
-  const sections = ['movie', 'show'].map((t) => pickSection(all, t)).filter(Boolean);
+  const main = ['movie', 'show'].map((t) => pickSection(all, t)).filter(Boolean);
+  // Zuerst der Hauptraum, danach jede weitere Bibliothek als eigene Abteilung
+  const sections = [...main, ...all.filter((s) => !main.includes(s))];
   const size = 500;
   const out = [];
+  const libs = [];
   for (const sec of sections) {
+    const isMain = main.includes(sec);
     const page = async (start) => {
       const data = await pmsGet(base, token, clientId, `/library/sections/${sec.key}/all`, {
         'X-Plex-Container-Start': start,
@@ -206,7 +210,14 @@ export async function getLibrary(base, token, clientId) {
       }, 60000);
       return data?.MediaContainer || {};
     };
-    const first = await page(0);
+    let first;
+    try {
+      first = await page(0);
+    } catch (e) {
+      if (isMain) throw e;
+      continue; // eine defekte Nebenbibliothek soll nicht den ganzen Laden schliessen
+    }
+    libs.push({ key: String(sec.key), title: sec.title, type: sec.type, main: isMain, order: all.indexOf(sec) });
     const pages = [first];
     const starts = [];
     for (let s = size; s < (first.totalSize ?? 0); s += size) starts.push(s);
@@ -217,6 +228,7 @@ export async function getLibrary(base, token, clientId) {
         const m = mapItem(it);
         out.push({
           ratingKey: m.ratingKey,
+          lib: String(sec.key),
           type: m.type,
           title: m.title,
           titleSort: it.titleSort,
@@ -242,7 +254,7 @@ export async function getLibrary(base, token, clientId) {
       }
     }
   }
-  return out;
+  return { libs, items: out };
 }
 
 export async function getGenres(base, token, clientId, sectionKey) {
