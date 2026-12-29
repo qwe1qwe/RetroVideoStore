@@ -115,12 +115,12 @@ export async function getServerId(base, clientId) {
 
 // ---------- Bibliothek ----------
 
-export async function pmsGet(base, token, clientId, path, params = {}) {
+export async function pmsGet(base, token, clientId, path, params = {}, timeoutMs) {
   const url = new URL(base + path);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
   const res = await jfetch(url.toString(), {
     headers: plexHeaders(clientId, token),
-  });
+  }, timeoutMs);
   if (!res.ok) throw new Error(`Plex ${path}: ${res.status}`);
   return res.json();
 }
@@ -182,6 +182,57 @@ export async function getSectionItems(base, token, clientId, sectionKey, opts = 
   const mc = data?.MediaContainer || {};
   const items = (mc.Metadata || []).map(mapItem);
   return { total: mc.totalSize ?? mc.size ?? items.length, items };
+}
+
+// Bevorzugte Bibliothek je Typ; gibt es sie nicht, zaehlt die erste.
+const PREFERRED = { movie: 'filme', show: 'serien' };
+function pickSection(sections, type) {
+  const list = sections.filter((s) => s.type === type);
+  return list.find((s) => (s.title || '').trim().toLowerCase() === PREFERRED[type]) || list[0];
+}
+
+// Kompletter, schlanker Index der Film- und der Serien-Bibliothek.
+// Der Laden braucht jeden Titel, Details kommen spaeter ueber getMetadata.
+export async function getLibrary(base, token, clientId) {
+  const all = await getSections(base, token, clientId);
+  const sections = ['movie', 'show'].map((t) => pickSection(all, t)).filter(Boolean);
+  const size = 500;
+  const out = [];
+  for (const sec of sections) {
+    const page = async (start) => {
+      const data = await pmsGet(base, token, clientId, `/library/sections/${sec.key}/all`, {
+        'X-Plex-Container-Start': start,
+        'X-Plex-Container-Size': size,
+      }, 60000);
+      return data?.MediaContainer || {};
+    };
+    const first = await page(0);
+    const pages = [first];
+    const starts = [];
+    for (let s = size; s < (first.totalSize ?? 0); s += size) starts.push(s);
+    // hoechstens 3 Seiten gleichzeitig, um den Plex-Server nicht zu ueberfahren
+    while (starts.length) pages.push(...(await Promise.all(starts.splice(0, 3).map(page))));
+    for (const mc of pages) {
+      for (const it of mc.Metadata || []) {
+        const m = mapItem(it);
+        out.push({
+          ratingKey: m.ratingKey,
+          type: m.type,
+          title: m.title,
+          titleSort: it.titleSort,
+          year: m.year,
+          thumb: m.thumb,
+          art: m.art,
+          genres: m.genres,
+          rating: m.audienceRating || m.rating,
+          addedAt: it.addedAt,
+          watched: !!m.watched,
+          plexGuid: m.plexGuid,
+        });
+      }
+    }
+  }
+  return out;
 }
 
 export async function getGenres(base, token, clientId, sectionKey) {

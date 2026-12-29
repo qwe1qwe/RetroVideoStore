@@ -1,0 +1,117 @@
+// Ego-Steuerung: Maus/Tastatur mit Pointer Lock, sonst Ziehen und Touch-Joystick.
+const KEYS = { KeyW: 'f', ArrowUp: 'f', KeyS: 'b', ArrowDown: 'b', KeyA: 'l', ArrowLeft: 'l', KeyD: 'r', ArrowRight: 'r' };
+const RADIUS = 0.28;
+
+export class Controls {
+  constructor(dom, { onPick, onLockChange }) {
+    this.dom = dom;
+    this.x = 0; this.z = 0; this.yaw = 0; this.pitch = 0;
+    this.vx = 0; this.vz = 0; this.walked = 0;
+    this.enabled = false;
+    this.keys = {};
+    this.stick = { x: 0, y: 0 };
+    this.colliders = [];
+    this.room = null;
+    this.touch = matchMedia('(pointer: coarse)').matches;
+    this.noLock = this.touch || !dom.requestPointerLock;
+    this.onPick = onPick;
+
+    addEventListener('keydown', (e) => {
+      if (e.target.closest?.('input,textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (KEYS[e.code]) { this.keys[KEYS[e.code]] = true; if (this.enabled) e.preventDefault(); }
+      if (e.key === 'Shift') this.keys.run = true;
+    });
+    addEventListener('keyup', (e) => {
+      if (KEYS[e.code]) this.keys[KEYS[e.code]] = false;
+      if (e.key === 'Shift') this.keys.run = false;
+    });
+    addEventListener('blur', () => { this.keys = {}; });
+
+    document.addEventListener('pointerlockchange', () => onLockChange(this.locked));
+    addEventListener('mousemove', (e) => {
+      if (!this.locked || !this.enabled) return;
+      // Manche Browser liefern beim Einrasten einzelne Riesenspruenge
+      if (Math.abs(e.movementX) > 400 || Math.abs(e.movementY) > 400) return;
+      this.look(e.movementX * 0.0021, e.movementY * 0.0021);
+    });
+
+    let drag = null;
+    dom.addEventListener('pointerdown', (e) => {
+      if (!this.enabled) return;
+      if (this.locked) { if (e.button === 0) this.onPick(null); return; }
+      if (!this.noLock) { this.lock(); return; }
+      if (drag) return;
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0 };
+      dom.setPointerCapture(e.pointerId);
+    });
+    dom.addEventListener('pointermove', (e) => {
+      if (!drag || drag.id !== e.pointerId) return;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      drag.x = e.clientX; drag.y = e.clientY;
+      drag.moved += Math.abs(dx) + Math.abs(dy);
+      if (this.enabled && drag.moved > 6) this.look(-dx * 0.0045, -dy * 0.0045);
+    });
+    const end = (e) => {
+      if (!drag || drag.id !== e.pointerId) return;
+      if (drag.moved <= 6 && this.enabled && e.type === 'pointerup') this.onPick({ x: e.clientX, y: e.clientY });
+      drag = null;
+    };
+    dom.addEventListener('pointerup', end);
+    dom.addEventListener('pointercancel', end);
+  }
+  get locked() { return document.pointerLockElement === this.dom; }
+  async lock() {
+    if (this.noLock || this.locked) return;
+    try {
+      await this.dom.requestPointerLock();
+    } catch (e) {
+      // Kurz nach Esc sperrt der Browser das Einrasten; nur echte Verbote schalten um
+      if (e.name === 'NotSupportedError' || e.name === 'WrongDocumentError') this.noLock = true;
+    }
+  }
+  unlock() { if (this.locked) document.exitPointerLock(); }
+  look(dx, dy) {
+    this.yaw -= dx;
+    this.pitch = Math.max(-1.35, Math.min(1.2, this.pitch - dy));
+  }
+  bindStick(el, knob) {
+    let id = null;
+    const move = (e) => {
+      const r = el.getBoundingClientRect(), R = r.width / 2;
+      let x = (e.clientX - r.left - R) / R, y = (e.clientY - r.top - R) / R;
+      const l = Math.hypot(x, y);
+      if (l > 1) { x /= l; y /= l; }
+      this.stick = { x, y };
+      knob.style.transform = `translate(${x * R * 0.55}px,${y * R * 0.55}px)`;
+    };
+    el.addEventListener('pointerdown', (e) => { id = e.pointerId; el.setPointerCapture(id); move(e); });
+    el.addEventListener('pointermove', (e) => { if (e.pointerId === id) move(e); });
+    const up = (e) => { if (e.pointerId === id) { id = null; this.stick = { x: 0, y: 0 }; knob.style.transform = ''; } };
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+  }
+  blocked(x, z) {
+    const r = this.room;
+    if (r && (x < r.x0 + RADIUS || x > r.x1 - RADIUS || z < r.z0 + RADIUS || z > r.z1 - RADIUS)) return true;
+    return this.colliders.some(([a, b, c, d]) => x > a - RADIUS && x < b + RADIUS && z > c - RADIUS && z < d + RADIUS);
+  }
+  update(dt) {
+    let mx = 0, mz = 0;
+    if (this.enabled) {
+      mx = (this.keys.r ? 1 : 0) - (this.keys.l ? 1 : 0) + this.stick.x;
+      mz = (this.keys.b ? 1 : 0) - (this.keys.f ? 1 : 0) + this.stick.y;
+      const l = Math.hypot(mx, mz);
+      if (l > 1) { mx /= l; mz /= l; }
+    }
+    const speed = this.keys.run ? 6.5 : 3.1;
+    const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
+    const tx = (mx * c + mz * s) * speed, tz = (-mx * s + mz * c) * speed;
+    const k = 1 - Math.exp(-dt * 11);
+    this.vx += (tx - this.vx) * k;
+    this.vz += (tz - this.vz) * k;
+    const nx = this.x + this.vx * dt, nz = this.z + this.vz * dt;
+    if (!this.blocked(nx, this.z)) this.x = nx; else this.vx = 0; // an Regalen entlanggleiten
+    if (!this.blocked(this.x, nz)) this.z = nz; else this.vz = 0;
+    this.walked += Math.hypot(this.vx, this.vz) * dt;
+  }
+}

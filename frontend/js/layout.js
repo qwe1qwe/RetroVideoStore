@@ -1,0 +1,187 @@
+// Plant den Laden: verteilt jeden Titel auf ein Regal und legt Gondeln, Waende
+// und Hindernisse fest. Reine Geometrie, keine Abhaengigkeit zu three.js.
+
+export const COLS = 5;
+export const ROWS = 5;
+export const PER_BAY = COLS * ROWS;
+export const BAY_W = 1;
+export const BAY_D = 0.42; // Tiefe unten; nach oben werden die Bretter schmaler
+export const shelfD = (row) => BAY_D - (ROWS - 1 - row) * 0.045;
+export const BAY_H = 1.62; // Oberkante Regal, darueber das Kopfschild
+export const CEILING = 3.3;
+const AISLE = 2.3;
+const LOBBY = 7;
+
+export const DEPT = {
+  movie: { name: 'Filme', bg: '#0f3fa8', fg: '#ffd21f' },
+  show: { name: 'Serien', bg: '#b3182d', fg: '#ffffff' },
+  watchlist: { name: 'Merkliste', bg: '#ffd21f', fg: '#0b2a75' },
+  fresh: { name: 'Neu eingetroffen', bg: '#e8481c', fg: '#ffffff' },
+  best: { name: 'Bestbewertet', bg: '#0b7a5b', fg: '#ffffff' },
+};
+
+const collator = new Intl.Collator('de', { numeric: true, sensitivity: 'base' });
+const sortKey = (it) => it.titleSort || it.title || '';
+
+function initial(it) {
+  const c = sortKey(it).trim().normalize('NFD').charAt(0).toUpperCase();
+  return /[A-Z]/.test(c) ? c : '#';
+}
+
+function chunk(list, title, dept) {
+  const bays = [];
+  for (let i = 0; i < list.length; i += PER_BAY) {
+    bays.push({ items: list.slice(i, i + PER_BAY), title, dept });
+  }
+  return bays;
+}
+
+// Jeder Titel steht genau einmal: beim ersten Genre, das genug Titel fuer ein Regal hat.
+function groupByGenre(items) {
+  const count = new Map();
+  for (const it of items) for (const g of it.genres || []) count.set(g, (count.get(g) || 0) + 1);
+  const groups = new Map();
+  const small = Math.min(8, items.length / 10);
+  for (const it of items) {
+    const g = (it.genres || []).find((x) => count.get(x) >= small) || 'Weitere';
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(it);
+  }
+  return [...groups.entries()]
+    .sort((a, b) => (a[0] === 'Weitere') - (b[0] === 'Weitere') || collator.compare(a[0], b[0]))
+    .map(([title, list]) => ({ title, list: list.sort((a, b) => collator.compare(sortKey(a), sortKey(b))) }));
+}
+
+export function planStore(items, watchlist) {
+  const depts = ['movie', 'show']
+    .map((dept) => {
+      const list = items.filter((i) => i.type === dept);
+      const groups = groupByGenre(list);
+      const bays = groups.flatMap((g) => {
+        const b = chunk(g.list, g.title, dept);
+        for (const bay of b) {
+          const from = initial(bay.items[0]);
+          const to = initial(bay.items[bay.items.length - 1]);
+          bay.range = from === to ? from : `${from} – ${to}`;
+        }
+        return b;
+      });
+      return { dept, bays, groups, total: list.length };
+    })
+    .filter((d) => d.bays.length);
+
+  const nBays = depts.reduce((n, d) => n + d.bays.length, 0);
+  const wlFrames = Math.max(3, Math.ceil((watchlist.length + 1) / PER_BAY));
+  // Seitenlaenge so waehlen, dass der Raum ungefaehr quadratisch wird
+  let side = Math.round(Math.sqrt((nBays * (AISLE + BAY_D * 2)) / 2));
+  side = Math.max(5, Math.min(18, side), Math.min(22, wlFrames - 2));
+
+  const bays = [];
+  const gondolas = [];
+  const aisles = [];
+  let x = 0;
+  depts.forEach((d, di) => {
+    if (di) x += 1.4; // breiterer Hauptgang zwischen den Abteilungen
+    const queue = d.bays.slice();
+    while (queue.length) {
+      const len = Math.min(side, Math.ceil(queue.length / 2));
+      const g = { x, len, dept: d.dept };
+      gondolas.push(g);
+      // Westseite von hinten nach vorn, Ostseite von vorn nach hinten: so laeuft das
+      // Alphabet in jedem Gang von links nach rechts weiter.
+      for (let i = 0; i < len; i++) place(queue.shift(), x, -(len - i - 0.5), -Math.PI / 2, d.dept);
+      for (let i = 0; i < len; i++) place(queue.shift(), x, -(i + 0.5), Math.PI / 2, d.dept);
+      x += AISLE + BAY_D * 2;
+    }
+  });
+  function place(bay, bx, bz, rot, dept) {
+    bays.push({ items: [], title: '', range: '', dept, ...(bay || {}), x: bx, z: bz, rot });
+  }
+
+  // Raum
+  const lastX = gondolas.length ? gondolas[gondolas.length - 1].x : 0;
+  const depth = Math.max(side, 5);
+  let x0 = -(AISLE + BAY_D * 2 + 0.1);
+  let x1 = lastX + AISLE + BAY_D + 0.1;
+  const minW = 15;
+  if (x1 - x0 < minW) {
+    const pad = (minW - (x1 - x0)) / 2;
+    x0 -= pad;
+    x1 += pad;
+  }
+  const room = { x0, x1, z0: -(depth + 3), z1: LOBBY };
+
+  // Rueckwand: Neuheiten und Bestbewertete
+  const wallN = Math.max(2, Math.min(4, Math.floor((x1 - x0 - 5) / 2)));
+  const top = (cmp, n) => items.slice().sort(cmp).slice(0, n);
+  const mid = (x0 + x1) / 2;
+  const wall = (list, title, dept, startX) => {
+    for (let i = 0; i < wallN; i++) {
+      bays.push({ items: list.slice(i * PER_BAY, (i + 1) * PER_BAY), title, dept, range: '', x: startX + i + 0.5, z: room.z0, rot: 0, feature: true });
+    }
+  };
+  if (items.length) {
+    wall(top((a, b) => (b.addedAt || 0) - (a.addedAt || 0), wallN * PER_BAY), 'Neu eingetroffen', 'fresh', mid - wallN - 0.6);
+    wall(top((a, b) => (b.rating || 0) - (a.rating || 0), wallN * PER_BAY), 'Bestbewertet', 'best', mid + 0.6);
+  }
+
+  // Westwand: Merkliste. Ein paar Regale Reserve, damit Neues Platz hat.
+  const wlMax = Math.floor(3 - room.z0 - 1);
+  const wlBays = [];
+  for (let i = 0; i < Math.min(wlFrames, wlMax); i++) {
+    const b = { items: [], title: 'Meine Merkliste', dept: 'watchlist', range: '', x: x0, z: 3 - i - 0.5, rot: Math.PI / 2, feature: true };
+    bays.push(b);
+    wlBays.push(b);
+  }
+  fillWatchlist(wlBays, watchlist);
+
+  // Gaenge mit Genre-Schildern
+  for (let i = 0; i <= gondolas.length; i++) {
+    const l = gondolas[i - 1];
+    const r = gondolas[i];
+    const names = new Map();
+    const add = (g, rot) => {
+      if (!g) return;
+      for (const b of bays) if (!b.feature && b.x === g.x && b.rot === rot && b.title) names.set(b.title, b.dept);
+    };
+    add(l, Math.PI / 2);
+    add(r, -Math.PI / 2);
+    if (!names.size) continue;
+    const ax = l && r ? (l.x + r.x) / 2 : l ? l.x + (AISLE + BAY_D * 2) / 2 : r.x - (AISLE + BAY_D * 2) / 2;
+    aisles.push({ x: ax, names: [...names.keys()], dept: (r && l && r.dept !== l.dept ? l : r || l).dept });
+  }
+
+  // Kasse rechts vorn, Hindernisse fuer die Kollision
+  const counter = { x: x1 - 3.2, z: LOBBY - 3, w: 3.6, d: 0.8 };
+  const colliders = gondolas.map((g) => [g.x - BAY_D, g.x + BAY_D, -g.len - 0.03, 0.03]);
+  colliders.push([counter.x - counter.w / 2, counter.x + counter.w / 2, counter.z - counter.d / 2, counter.z + counter.d / 2]);
+  colliders.push([x0 + 3.0, x0 + 3.9, LOBBY - 2.9, LOBBY - 2.0]); // Grabbelkiste
+  colliders.push([x0, x0 + BAY_D, 3 - wlBays.length, 3]);
+  if (items.length) colliders.push([mid - wallN - 0.6, mid + wallN + 0.6, room.z0, room.z0 + BAY_D]);
+
+  const spawnAisle = aisles.length ? aisles.reduce((a, b) => (Math.abs(b.x - mid) < Math.abs(a.x - mid) ? b : a)).x : mid;
+  return {
+    bays, wlBays, gondolas, aisles, room, counter, colliders, depts, side,
+    spawn: { x: spawnAisle, z: LOBBY - 1.6, yaw: 0 },
+    totals: { movie: items.filter((i) => i.type === 'movie').length, show: items.filter((i) => i.type === 'show').length },
+  };
+}
+
+export function fillWatchlist(wlBays, watchlist) {
+  wlBays.forEach((b, i) => { b.items = watchlist.slice(i * PER_BAY, (i + 1) * PER_BAY); });
+}
+
+// Lokale Position einer Huelle im Regal (Ursprung: Regalrueckwand unten Mitte).
+export const COVER_W = 0.165;
+export const COVER_H = 0.2475;
+export const COVER_T = 0.026;
+export const shelfY = (row) => 0.15 + (ROWS - 1 - row) * 0.29;
+export function slot(bay, i) {
+  // Halb leere Regale ab Augenhoehe fuellen statt ganz oben
+  const shift = bay.items.length <= COLS * (ROWS - 1) ? 1 : 0;
+  const row = Math.floor(i / COLS) + shift;
+  const col = i % COLS;
+  const r = Math.sin((bay.x * 12.9 + bay.z * 78.2 + i * 37.7)) * 43758.5;
+  const j = r - Math.floor(r) - 0.5; // kleine Unordnung, stabil je Platz
+  return { x: (col - (COLS - 1) / 2) * 0.188 + j * 0.008, y: shelfY(row) + 0.012 + COVER_H / 2, z: shelfD(row) - 0.075 - row * 0.012 + j * 0.012, yaw: j * 0.09, tilt: -0.1 - row * 0.075, row };
+}

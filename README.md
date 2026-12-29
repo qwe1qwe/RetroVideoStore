@@ -1,26 +1,37 @@
 # 🎬 Retro Video Store
 
-Ein begehbarer (2.5D) Retro-Videothek-Store als Weboberfläche für deine Plex-Bibliothek.
-Du meldest dich mit deinem **Plex-Konto** an und stöberst durch Gänge, Regale und
-Wandplakate – im Stil einer alten Videothek. Filme und Serien werden automatisch nach
-Kategorie einsortiert, Serien bekommen ihren eigenen Raum mit Staffeln, und du kannst
-Titel direkt auf deine **Plex-Merkliste** setzen.
+Eine begehbare 3D-Videothek im Stil der 90er für deine Plex-Bibliothek. Du meldest dich mit
+deinem **Plex-Konto** an, läufst durch die Gänge und nimmst Filme aus dem Regal. Jeder Titel
+deiner Bibliothek steht wirklich im Laden, der Raum wächst mit der Sammlung.
 
 ## Features
 
-- **Plex-PIN-Login** (OAuth-Flow über app.plex.tv – kein Token in der `.env` nötig)
-- **Auto-Discovery** deines Plex-Servers (lokale Verbindung bevorzugt), optional per `PLEX_SERVER_URL` erzwingbar
-- **2.5D Store**: Neon-Schild, Teppich, Holzregale, hängende Gang-Schilder, horizontales Scrollen
-- **Automatische Einsortierung** nach Genre – jedes Genre ein eigener Gang
-- **Serien-Raum** (eigener Tab) mit **Staffeln**-Ansicht pro Serie
-- **Bestseller-Endcap** (nach Bewertung) direkt am Eingang
-- **Zufallsplakate** an den Wänden – anklickbar und auf die Merkliste setzbar
-- **Cover-Großansicht** mit Infos, Bewertung, Genres, Beschreibung
-- **Echte Plex-Merkliste**: Hinzufügen/Entfernen schreibt direkt in dein Plex-Konto
-- **Gesehen-Status** aus Plex: gesehene Titel sind ausgegraut und tragen einen grünen Haken ✓
-- **Suche** über die eigene Bibliothek
-- **Skalierung für große Bibliotheken**: Gänge und Regale laden erst beim Heranscrollen,
-  Cover-Bilder lazy, Nachladen pro Gang per Button → auch bei zehntausenden Titeln flüssig
+- **Plex-PIN-Login** (OAuth-Flow über app.plex.tv, kein Token in der `.env` nötig)
+- **Auto-Discovery** deines Plex-Servers, optional per `PLEX_SERVER_URL` erzwingbar
+- **Echter 3D-Laden** (Three.js/WebGL): nach Genre und Alphabet sortierte Regale, Neuheiten,
+  Bestbewertete, Filmplakate, eigene Serien-Abteilung
+- **Hüllen in die Hand nehmen**, drehen, Rückseite lesen, Staffeln ansehen
+- **Echte Plex-Merkliste** als eigenes Regal, Änderungen gehen direkt in dein Plex-Konto
+- **Gesehen-Status**: gesehene Titel sind ausgegraut und tragen einen grünen Haken
+- **Suche und Ladenplan** bringen dich direkt vor das richtige Regal
+- **Große Bibliotheken**: Cover laden erst in deiner Nähe und werden weiter weg wieder freigegeben
+
+### Steuerung
+
+| Taste | Aktion |
+|-------|--------|
+| `W` `A` `S` `D` / Pfeile, Maus | laufen, umsehen (`Shift` = schneller) |
+| Klick oder `E` | Hülle nehmen / zurückstellen |
+| `R` oder ziehen | Hülle umdrehen |
+| `F` / `L` | Suche / Ladenplan |
+| `Esc` | Maus freigeben |
+
+Auf dem Handy: Joystick links unten, ziehen zum Umsehen, tippen zum Nehmen.
+
+### Welche Bibliotheken?
+
+Für Filme wird die Plex-Bibliothek **Filme** verwendet, für Serien **Serien**. Gibt es sie
+nicht, nimmt der Store jeweils die erste passende.
 
 ## Schnellstart
 
@@ -75,7 +86,8 @@ Frontend aus:
 
 - `backend/server.js` – Routing, Session, Bild-Proxy, Watchlist
 - `backend/plex.js`   – Plex-API (PIN, Discovery, Bibliothek, Discover-Watchlist)
-- `frontend/`         – reines HTML/CSS/JS, kein Build-Step
+- `frontend/js/`      – 3D-Laden (`layout` plant, `store` zeichnet, `covers` lädt Bilder), kein Build-Step
+- `frontend/vendor/`  – Three.js (MIT) und Barlow-Schriften (OFL), lokal ausgeliefert
 
 ### Plex-Endpunkte
 

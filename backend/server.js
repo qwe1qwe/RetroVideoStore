@@ -2,6 +2,7 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import zlib from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as plex from './plex.js';
@@ -220,6 +221,38 @@ app.get('/api/sections', async (req, res) => {
       return load();
     });
     res.json(sections);
+  } catch (e) {
+    res.status(502).json({ error: String(e.message || e) });
+  }
+});
+
+// Gesamte Bibliothek als Index, kurz zwischengespeichert (gzip, da schnell mehrere MB)
+const libraryCache = new Map(); // serverBase|token -> { time, data: Promise<Buffer> }
+app.get('/api/library', async (req, res) => {
+  const sess = requireServer(req, res);
+  if (!sess) return;
+  const build = () => {
+    const { serverBase, serverToken } = sess.s;
+    const key = serverBase + '|' + serverToken;
+    const hit = libraryCache.get(key);
+    if (hit && Date.now() - hit.time < 5 * 60 * 1000) return hit.data;
+    const data = plex
+      .getLibrary(serverBase, serverToken, CLIENT_ID)
+      .then((items) => zlib.gzipSync(JSON.stringify({ items })));
+    libraryCache.set(key, { time: Date.now(), data });
+    data.catch(() => libraryCache.delete(key));
+    return data;
+  };
+  try {
+    // Gespeicherte Adresse nicht mehr gueltig (z. B. neue Server-IP) -> einmal neu suchen
+    const gz = await build().catch(async () => {
+      await autoConnect(sess.sid);
+      return build();
+    });
+    res.set('Content-Type', 'application/json');
+    res.set('Cache-Control', 'no-store');
+    if (/\bgzip\b/.test(req.headers['accept-encoding'] || '')) res.set('Content-Encoding', 'gzip').end(gz);
+    else res.end(zlib.gunzipSync(gz));
   } catch (e) {
     res.status(502).json({ error: String(e.message || e) });
   }

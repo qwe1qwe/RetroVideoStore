@@ -1,0 +1,376 @@
+import { Store } from './store.js';
+import { DEPT, BAY_D } from './layout.js';
+import { coverUrl } from './covers.js';
+
+const $ = (s) => document.querySelector(s);
+const S = { items: [], byGuid: new Map(), watch: [], guids: new Set(), item: null, panel: null, seen: false };
+let store;
+
+async function api(path, opts) {
+  const res = await fetch(path, { credentials: 'same-origin', ...opts });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(body.error || 'HTTP ' + res.status), { status: res.status });
+  return body;
+}
+function node(tag, props = {}, ...kids) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...kids.filter((k) => k != null));
+  return e;
+}
+let toastT;
+function toast(msg) {
+  $('#toast').textContent = msg;
+  $('#toast').hidden = false;
+  clearTimeout(toastT);
+  toastT = setTimeout(() => { $('#toast').hidden = true; }, 3200);
+}
+const onWatchlist = (it) => !!it.plexGuid && S.guids.has(it.plexGuid);
+
+// ---------------- Laden ----------------
+function makeStore() {
+  try {
+    store = new Store($('#view'), {
+      onHover: showLabel,
+      onTake: showDetail,
+      onLockChange: (locked) => { document.body.classList.toggle('locked', locked); updateResume(); },
+    });
+  } catch (_) {
+    $('#login-text').textContent = 'Der Laden braucht WebGL. Bitte die Hardwarebeschleunigung im Browser aktivieren oder einen anderen Browser nehmen.';
+    return false;
+  }
+  if (store.controls.touch) document.body.classList.add('touch');
+  store.controls.bindStick($('#stick'), $('#stick i'));
+  return true;
+}
+// Kulisse hinter dem Login: ein Laden voller erfundener Huellen
+function buildBackdrop() {
+  const genres = ['Action', 'Abenteuer', 'Drama', 'Fantasy', 'Horror', 'Komödie', 'Krimi', 'Thriller'];
+  const items = Array.from({ length: 1400 }, (_, i) => ({ type: 'movie', title: `Film ${(i * 7919) % 1400}`, genres: [genres[i % 8]] }));
+  store.build(items, [], () => false);
+  store.tour = true;
+}
+function updateResume() {
+  const c = store.controls;
+  $('#resume').hidden = !S.inside || c.noLock || c.locked || !!S.item || !!S.panel;
+}
+function resume() {
+  store.controls.enabled = true;
+  store.controls.lock();
+  updateResume();
+}
+let labelled;
+function showLabel(item) {
+  if (item === labelled) return;
+  labelled = item;
+  const l = $('#label');
+  l.hidden = !item;
+  if (item) l.replaceChildren(item.title || '', node('small', { textContent: [item.year, (item.genres || [])[0], item.watched && 'gesehen'].filter(Boolean).join('  ·  ') }));
+}
+async function travel(spot) {
+  $('#fade').classList.add('on');
+  await new Promise((r) => setTimeout(r, 240));
+  store.moveTo(spot);
+  $('#fade').classList.remove('on');
+}
+
+// ---------------- Detailansicht ----------------
+async function showDetail(item) {
+  S.item = item;
+  showLabel(null);
+  updateResume();
+  $('#detail').hidden = false;
+  $('#detail').scrollTop = 0;
+  $('#d-seasons').replaceChildren();
+  $('#d-people').textContent = '';
+  fill(item);
+  const shelf = store.find(item);
+  $('#d-shelf').hidden = !shelf || !store.held?.loose;
+  if (item.discover || !item.ratingKey) return;
+  try {
+    const full = await api('/api/metadata/' + item.ratingKey);
+    if (S.item !== item) return;
+    fill({ ...item, ...full });
+    store.drawBack({ ...item, ...full });
+    const people = [];
+    if (full.directors?.length) people.push('Regie: ' + full.directors.join(', '));
+    if (full.roles?.length) people.push('Mit ' + full.roles.slice(0, 5).join(', '));
+    $('#d-people').textContent = people.join('. ');
+  } catch (_) { /* Grunddaten stehen schon da */ }
+  if (item.type !== 'show') return;
+  try {
+    const { items } = await api('/api/children/' + item.ratingKey);
+    if (S.item !== item) return;
+    $('#d-seasons').replaceChildren(...items.map((s) => {
+      const i = node('i');
+      const u = coverUrl(s, 180, 270);
+      if (u) i.style.backgroundImage = `url("${u}")`;
+      return node('figure', { className: s.watched ? 'seen' : '' }, i, s.title || '', node('br'), node('span', { className: 'meta', textContent: s.leafCount ? `${s.viewedLeafCount || 0} von ${s.leafCount} gesehen` : '' }));
+    }));
+  } catch (_) { toast('Staffeln konnten nicht geladen werden'); }
+}
+function fill(it) {
+  const rating = it.audienceRating || it.rating;
+  $('#d-title').textContent = it.title || '';
+  $('#d-meta').textContent = [
+    it.year,
+    it.type === 'show' ? it.childCount && `${it.childCount} ${it.childCount === 1 ? 'Staffel' : 'Staffeln'}` : it.duration && Math.round(it.duration / 60000) + ' Min.',
+    it.contentRating,
+    rating && `Bewertung ${Number(rating).toLocaleString('de', { maximumFractionDigits: 1 })}`,
+    it.watched && 'gesehen',
+  ].filter(Boolean).join('  ·  ');
+  $('#d-genres').textContent = (it.genres || []).join(', ');
+  $('#d-summary').textContent = it.summary || '';
+  watchButton();
+}
+function watchButton() {
+  const b = $('#d-watch');
+  b.disabled = !S.item?.plexGuid;
+  b.textContent = !S.item?.plexGuid ? 'Nicht vormerkbar' : onWatchlist(S.item) ? 'Von Merkliste nehmen' : 'Auf die Merkliste';
+}
+function closeDetail(relock) {
+  if (!S.item) return;
+  S.item = null;
+  $('#detail').hidden = true;
+  store.putBack();
+  store.controls.enabled = true;
+  if (relock) store.controls.lock();
+  updateResume();
+}
+async function toggleWatch() {
+  const item = S.item;
+  if (!item?.plexGuid || $('#d-watch').disabled) return;
+  const add = !onWatchlist(item);
+  $('#d-watch').disabled = true;
+  try {
+    await api('/api/watchlist', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ plexGuid: item.plexGuid, add }) });
+    S.watch = add ? [item, ...S.watch] : S.watch.filter((w) => w.plexGuid !== item.plexGuid);
+    setWatch();
+    store.updateWatchlist(S.watch, item.plexGuid);
+    toast(add ? 'Steht jetzt auf deiner Merkliste' : 'Von der Merkliste genommen');
+  } catch (_) {
+    toast('Plex hat die Änderung nicht angenommen. Bitte noch einmal versuchen.');
+  }
+  watchButton();
+}
+function setWatch() {
+  S.guids = new Set(S.watch.map((w) => w.plexGuid).filter(Boolean));
+  $('#wl-count').textContent = S.watch.length;
+}
+
+// ---------------- Suche und Ladenplan ----------------
+function openPanel(name) {
+  if (!S.inside) return;
+  if (S.item) closeDetail(false);
+  S.panel = name;
+  store.controls.enabled = false;
+  store.controls.unlock();
+  $('#panel').hidden = false;
+  $('#p-search').hidden = name !== 'search';
+  $('#p-plan').hidden = name !== 'plan';
+  updateResume();
+  if (name === 'search') { $('#q').focus(); $('#q').select(); runSearch(); }
+  else drawPlan();
+}
+function closePanel(relock) {
+  if (!S.panel) return;
+  S.panel = null;
+  $('#panel').hidden = true;
+  document.activeElement?.blur();
+  store.controls.enabled = true;
+  if (relock) store.controls.lock();
+  updateResume();
+}
+const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss');
+function runSearch() {
+  const q = norm($('#q').value.trim());
+  const list = $('#results');
+  if (!q) { list.replaceChildren(node('li', { className: 'none', textContent: `${S.items.length.toLocaleString('de')} Titel im Laden` })); return; }
+  const hits = [];
+  for (const it of S.items) {
+    const t = (it.norm ??= norm(it.title));
+    const p = t.indexOf(q);
+    if (p >= 0) hits.push([p === 0 ? 0 : t[p - 1] === ' ' ? 1 : 2, it]);
+  }
+  hits.sort((a, b) => a[0] - b[0] || a[1].title.localeCompare(b[1].title, 'de'));
+  const rows = hits.slice(0, 60).map(([, it]) => {
+    const u = coverUrl(it, 88, 132);
+    return node('li', {}, node('button', { onclick: () => goToItem(it) },
+      u ? node('img', { src: u, loading: 'lazy', alt: '' }) : node('span', { className: 'ph' }),
+      node('span', {}, node('b', { textContent: it.title }), node('small', { textContent: [it.year, it.type === 'show' ? 'Serie' : 'Film', (it.genres || [])[0]].filter(Boolean).join('  ·  ') }))));
+  });
+  if (!rows.length) rows.push(node('li', { className: 'none', textContent: 'Diesen Titel gibt es in deiner Bibliothek nicht.' }));
+  else if (hits.length > 60) rows.push(node('li', { className: 'none', textContent: `und ${hits.length - 60} weitere, bitte genauer suchen` }));
+  list.replaceChildren(...rows);
+}
+function goToItem(it) {
+  const f = store.find(it);
+  closePanel(true);
+  if (f) travel(store.spotFor(f.bay, f.i));
+}
+function goToBay(bay) {
+  closePanel(true);
+  travel(store.spotFor(bay));
+}
+let mapScale;
+function drawPlan() {
+  const { room, bays, counter, depts } = store.plan;
+  const c = $('#map'), W = room.x1 - room.x0, D = room.z1 - room.z0;
+  const width = c.clientWidth || 860, dpr = devicePixelRatio || 1;
+  const k = Math.min(width / W, 420 / D);
+  const ox = (width - W * k) / 2;
+  mapScale = { k, ox };
+  c.style.height = D * k + 'px';
+  c.width = width * dpr;
+  c.height = D * k * dpr;
+  const g = c.getContext('2d');
+  g.scale(dpr, dpr);
+  const X = (x) => ox + (x - room.x0) * k, Z = (z) => (z - room.z0) * k;
+  g.fillStyle = '#fffdf6'; g.fillRect(ox, 0, W * k, D * k);
+  for (const b of bays) {
+    g.fillStyle = b.items.length ? DEPT[b.dept].bg : '#cfd4e2';
+    const s = Math.sin(b.rot), d = BAY_D * k;
+    if (Math.abs(s) > 0.5) g.fillRect(s > 0 ? X(b.x) : X(b.x) - d, Z(b.z - 0.5) + 0.5, d - 0.7, k - 0.8);
+    else g.fillRect(X(b.x - 0.5) + 0.5, Z(b.z), k - 0.8, d);
+  }
+  g.fillStyle = '#8b93a8'; g.fillRect(X(counter.x - counter.w / 2), Z(counter.z - counter.d / 2), counter.w * k, counter.d * k);
+  const p = store.controls;
+  g.save();
+  g.translate(X(p.x), Z(p.z));
+  g.rotate(-p.yaw);
+  g.fillStyle = '#161a28';
+  g.beginPath(); g.moveTo(0, -10); g.lineTo(7, 8); g.lineTo(-7, 8); g.fill();
+  g.restore();
+  const box = $('#genres');
+  box.replaceChildren();
+  for (const d of depts) {
+    box.append(node('h3', { textContent: `${DEPT[d.dept].name}: ${d.total.toLocaleString('de')}` }),
+      node('div', {}, ...d.groups.map((gr) => node('button', { onclick: () => goToBay(bays.find((b) => !b.feature && b.dept === d.dept && b.title === gr.title)) },
+        gr.title, node('span', { textContent: gr.list.length.toLocaleString('de') })))));
+  }
+}
+$('#map').addEventListener('click', (e) => {
+  const { room, bays } = store.plan;
+  const x = (e.offsetX - mapScale.ox) / mapScale.k + room.x0, z = e.offsetY / mapScale.k + room.z0;
+  const mid = (b) => Math.hypot(b.x + (Math.sin(b.rot) * BAY_D) / 2 - x, b.z + (Math.cos(b.rot) * BAY_D) / 2 - z);
+  goToBay(bays.reduce((a, b) => (mid(b) < mid(a) ? b : a)));
+});
+
+// ---------------- Anmeldung ----------------
+async function boot() {
+  await Promise.all(['800 italic 40px "Barlow Condensed"', '600 20px "Barlow Condensed"'].map((f) => document.fonts.load(f))).catch(() => {});
+  if (!makeStore()) return;
+  buildBackdrop();
+  try {
+    const st = await api('/api/state');
+    if (st.loggedIn && st.hasServer) return enter();
+    if (st.loggedIn) $('#login-status').textContent = 'Angemeldet, aber dein Plex-Server ist nicht erreichbar. Prüfe PLEX_SERVER_URL.';
+  } catch (_) {
+    $('#login-status').textContent = 'Der Store-Server antwortet nicht. Bitte Seite neu laden.';
+  }
+  $('#plex-login-btn').hidden = false;
+}
+async function startLogin() {
+  const btn = $('#plex-login-btn'), status = $('#login-status');
+  btn.disabled = true;
+  status.textContent = 'Plex-Anmeldung wird geöffnet';
+  // Fenster direkt im Klick oeffnen, nach dem await blocken es manche Browser als Popup
+  const win = window.open('', 'plexauth', 'width=600,height=720');
+  const stop = (msg) => { clearInterval(poll); btn.disabled = false; status.textContent = msg; };
+  let poll;
+  try {
+    const pin = await api('/api/auth/pin', { method: 'POST' });
+    if (win) win.location.href = pin.authUrl;
+    status.replaceChildren('Bitte im Plex-Fenster anmelden. ', node('a', { href: pin.authUrl, target: '_blank', rel: 'noopener', textContent: 'Kein Fenster offen?' }));
+    const started = Date.now();
+    let busy = false;
+    poll = setInterval(async () => {
+      if (busy) return; // vorige Abfrage laeuft noch (Server-Suche kann dauern)
+      if (Date.now() - started > 5 * 60 * 1000) return stop('Die Anmeldung ist abgelaufen. Bitte noch einmal versuchen.');
+      busy = true;
+      try {
+        const r = await api('/api/auth/check?id=' + pin.id);
+        if (r.authorized) {
+          win?.close();
+          stop('');
+          if (r.hasServer) await enter();
+          else status.textContent = 'Angemeldet, aber kein Plex-Server gefunden oder erreichbar.';
+        }
+      } catch (e) {
+        if (e.status === 404) stop('Die Anmeldung ist abgelaufen. Bitte noch einmal versuchen.');
+      } finally {
+        busy = false;
+      }
+    }, 2000);
+  } catch (_) {
+    win?.close();
+    stop('Plex ist gerade nicht erreichbar. Bitte noch einmal versuchen.');
+  }
+}
+async function enter() {
+  const btn = $('#plex-login-btn');
+  btn.hidden = true;
+  $('#login-status').textContent = 'Die Regale werden eingeräumt';
+  try {
+    const [lib, wl] = await Promise.all([
+      api('/api/library'),
+      api('/api/watchlist/items').catch(() => { toast('Die Merkliste konnte nicht geladen werden'); return { items: [] }; }),
+    ]);
+    S.items = lib.items;
+    S.byGuid = new Map(S.items.filter((i) => i.plexGuid).map((i) => [i.plexGuid, i]));
+    // Vorgemerkte Titel aus der eigenen Bibliothek mit deren Daten zeigen
+    S.watch = wl.items.map((w) => S.byGuid.get(w.plexGuid) || w);
+    setWatch();
+    if (!S.items.length) throw new Error('empty');
+    store.build(S.items, S.watch, onWatchlist);
+  } catch (e) {
+    $('#login-status').textContent = e.message === 'empty' ? 'In deinem Plex gibt es keine Film- oder Serien-Bibliothek.' : 'Deine Bibliothek konnte nicht geladen werden. Läuft dein Plex-Server?';
+    btn.textContent = 'Neu anmelden';
+    btn.hidden = false;
+    return;
+  }
+  store.tour = false;
+  S.inside = true;
+  store.controls.enabled = true;
+  $('#login').hidden = true;
+  $('#ui').hidden = false;
+  updateResume();
+}
+
+// ---------------- Ereignisse ----------------
+$('#plex-login-btn').onclick = startLogin;
+$('#resume').onclick = resume;
+$('#logout').onclick = async () => { await api('/api/logout', { method: 'POST' }).catch(() => {}); location.reload(); };
+$('#go-watchlist').onclick = () => goToBay(store.plan.wlBays[Math.min(1, store.plan.wlBays.length - 1)]);
+document.querySelectorAll('[data-panel]').forEach((b) => { b.onclick = () => openPanel(b.dataset.panel); });
+document.querySelectorAll('.close').forEach((b) => { b.onclick = () => closePanel(true); });
+$('#panel').addEventListener('click', (e) => { if (e.target.id === 'panel') closePanel(true); });
+$('#q').addEventListener('input', runSearch);
+$('#q').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#results button')?.click(); });
+$('#d-back').onclick = () => closeDetail(true);
+$('#d-flip').onclick = () => store.flip();
+$('#d-watch').onclick = toggleWatch;
+$('#d-shelf').onclick = () => { const f = store.find(S.item); closeDetail(true); if (f) travel(store.spotFor(f.bay, f.i)); };
+
+// Huelle in der Hand mit Maus oder Finger drehen, Tippen daneben stellt sie zurueck
+let turn = null;
+$('#view').addEventListener('pointerdown', (e) => { if (S.item) turn = { x: e.clientX, y: e.clientY, moved: 0 }; });
+addEventListener('pointermove', (e) => {
+  if (!turn) return;
+  store.rotateHeld(e.clientX - turn.x, e.clientY - turn.y);
+  turn.moved += Math.abs(e.clientX - turn.x) + Math.abs(e.clientY - turn.y);
+  turn.x = e.clientX; turn.y = e.clientY;
+});
+addEventListener('pointerup', () => { turn = null; });
+
+addEventListener('keydown', (e) => {
+  if (!S.inside || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'Escape') { if (S.panel) closePanel(false); else closeDetail(false); return; }
+  if (e.target.closest?.('input')) return;
+  const k = e.key.toLowerCase();
+  if (k === 'f' || k === '/') { e.preventDefault(); openPanel('search'); }
+  else if (k === 'l') S.panel ? closePanel(true) : openPanel('plan');
+  else if (k === 'e' && !e.repeat) S.item ? closeDetail(true) : !S.panel && store.pick(null);
+  else if (k === 'r' && S.item) store.flip();
+});
+
+boot();
