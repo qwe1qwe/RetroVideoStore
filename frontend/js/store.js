@@ -27,6 +27,8 @@ export class Store {
     this.ray.far = REACH;
     this.world = null;
     this.hover = null;
+    this.hintKey = 'U';
+    try { this.tvMuted = localStorage.getItem('tv') === 'stumm'; } catch (_) { this.tvMuted = false; }
     this.held = null;
     this.tour = false;
     this.slow = 0;
@@ -82,6 +84,7 @@ export class Store {
     this.buildSigns(plan);
     this.buildFront(plan);
     this.buildPosters(plan, items);
+    this.fillBin(plan, items);
     const small = matchMedia('(pointer: coarse)').matches;
     this.covers = new Covers(scene, this.renderer, { onWatchlist, maxBays: small ? 18 : 44, maxAniso: this.aniso });
     this.covers.setBays(plan.bays);
@@ -309,11 +312,6 @@ export class Store {
     // Grabbelkiste
     b.box(x0 + 3, 0, z1 - 2.9, x0 + 3.9, 0.7, z1 - 2, '#e8481c');
     b.box(x0 + 3.05, 0.7, z1 - 2.85, x0 + 3.85, 0.702, z1 - 2.05, '#5e1a08');
-    for (let i = 0; i < 22; i++) {
-      const a = Math.abs(Math.sin(i * 91.7)), q = Math.abs(Math.sin(i * 47.3 + 1));
-      const X = x0 + 3.08 + a * 0.58, Z = z1 - 2.82 + q * 0.5;
-      b.box(X, 0.68 + (i % 5) * 0.026, Z, X + 0.17, 0.706 + (i % 5) * 0.026, Z + 0.25, `hsl(${(i * 53) % 360},45%,42%)`);
-    }
     this.add(b.build(), new THREE.MeshLambertMaterial({ vertexColors: true }));
 
     // Draussen
@@ -329,7 +327,12 @@ export class Store {
     }), cx, 2.9, z1 - 0.02, Math.PI);
     this.plane(1.36, 0.3, s(640, 140, '#ffd21f', '#0b2a75', (g, a, c) => { T.fitText(g, 'KASSE', a, 130); g.fillText('KASSE', a / 2, c / 2 + 8); }), x, 3.05, z);
     this.plane(1.36, 0.3, s(640, 140, '#ffd21f', '#0b2a75', (g, a, c) => { T.fitText(g, 'KASSE', a, 130); g.fillText('KASSE', a / 2, c / 2 + 8); }), x, 3.05, z - 0.01, Math.PI);
-    this.plane(2.2, 0.42, s(740, 140, '#1546b8', '#fff', (g, a, c) => T.logo(g, a / 2, c / 2 + 6, 112)), x + 0.4, 0.33, f - 0.012, Math.PI);
+    this.plane(2.2, 0.42, s(740, 140, '#1546b8', '#fff', (g, a, c) => {
+      if (!this.serverName) { T.logo(g, a / 2, c / 2 + 6, 112); return; }
+      g.fillStyle = '#ffd21f';
+      T.fitText(g, this.serverName, a - 40, 112);
+      g.fillText(this.serverName, a / 2, c / 2 + 6, a - 40);
+    }), x + 0.4, 0.33, f - 0.012, Math.PI);
     this.plane(0.82, 0.4, s(400, 196, '#e8481c', '#fff', (g, a) => {
       g.font = `800 italic 78px ${T.FONT}`; g.fillText('GRABBEL-', a / 2, 62); g.fillText('KISTE', a / 2, 136);
     }), x0 + 3.45, 0.36, z1 - 2.912, Math.PI);
@@ -347,9 +350,9 @@ export class Store {
     const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.54), basic({ map: this.tv.tex }));
     scr.position.set(0, 0.02, 0.002);
     group.add(scr);
+    const store = this;
     scr.userData.act = {
-      get item() { return this.label; },
-      label: { title: 'Fernseher', sub: 'Klick: nächster Trailer' },
+      get item() { return store.tvLabel(); },
       run: () => this.nextTrailer(),
     };
     this.targets.push(scr);
@@ -386,6 +389,37 @@ export class Store {
     for (let x = a; x > room.x0 + 0.7; x -= 1.6) put(0.92, 1.38, x, 1.5, room.z0, 0);
     for (let x = c; x < room.x1 - 0.7; x += 1.6) put(0.92, 1.38, x, 1.5, room.z0, 0);
     this.add(frame.build(), basic({ vertexColors: true }));
+  }
+  // Grabbelkiste: jeden Tag andere Filme, fuer alle im Laden dieselben
+  fillBin({ room }, items) {
+    let seed = Math.floor(Date.now() / 864e5) % 2147483646 + 1;
+    const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let i = 0; i < 5; i++) r();
+    const pool = items.filter((i) => i.type === 'movie' && i.ratingKey);
+    const cases = new Builder(), x0 = room.x0 + 3.05, z0 = room.z1 - 2.85;
+    for (let i = 0; i < 18 && pool.length; i++) {
+      const it = pool.splice(Math.floor(r() * pool.length), 1)[0];
+      const low = i < 12; // unten ein Raster, oben drauf ein paar verstreute
+      const x = low ? x0 + 0.11 + (i % 4) * 0.193 : x0 + 0.15 + r() * 0.5;
+      const z = low ? z0 + 0.14 + Math.floor(i / 4) * 0.26 : z0 + 0.16 + r() * 0.48;
+      // Titel zeigen zur Ladenmitte
+      const turn = Math.PI + (r() - 0.5) * (low ? 0.3 : 1.5), y = 0.703 + (low ? (i % 3) * 0.004 : 0.034 + (i - 12) * 0.027);
+      const s = Math.sin(turn), k = Math.cos(turn);
+      const at = (px, py, pz) => [x + px * k + pz * s, py, z - px * s + pz * k];
+      const big = 1.14, w = (COVER_W / 2) * big, h = (COVER_H / 2) * big, t = COVER_T; // dicht an dicht, sonst zielt man in Luecken
+      const side = (ax, az, bx, bz) => cases.quad(at(ax, y, az), at(bx, y, bz), at(bx, y + t, bz), at(ax, y + t, az), '#23242c');
+      side(-w, h, w, h); side(w, h, w, -h); side(w, -h, -w, -h); side(-w, -h, -w, h);
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w * 2, h * 2), basic({ color: hashColor(it, 35, 40) }));
+      m.position.set(x, y + t + 0.0005, z);
+      m.rotation.set(-Math.PI / 2, turn, 0, 'YXZ');
+      m.userData.poster = it;
+      this.world.add(m);
+      this.posters.push(m);
+    }
+    this.add(cases.build(), new THREE.MeshLambertMaterial({ vertexColors: true }));
+    // Zielt man in einen Spalt, zaehlt die naechste Huelle
+    this.bin = this.add(new THREE.PlaneGeometry(0.86, 0.86).rotateX(-Math.PI / 2), basic({ visible: false }), room.x0 + 3.45, 0.704, room.z1 - 2.45);
+    this.bin.userData.covers = this.posters.filter((m) => m.rotation.order === 'YXZ');
   }
   loadPosters() {
     const c = this.camera.position;
@@ -472,6 +506,19 @@ export class Store {
     v.pause(); v.removeAttribute('src'); v.load();
     this.tv.video = null;
   }
+  // Neues Objekt nur bei Aenderung, sonst baut sich die Beschriftung staendig neu auf
+  tvLabel() {
+    const name = this.tv.playing ? this.tv.trailer : '', key = name + '|' + this.tvMuted + '|' + this.hintKey;
+    if (this.tvText?.key !== key) {
+      const sound = this.tvMuted ? 'Ton an' : 'stummschalten';
+      this.tvText = { key, tv: true, title: name || 'Fernseher', sub: `${name ? 'Trailer  ·  ' : ''}${this.hintKey ? `Klick: nächster  ·  ${this.hintKey}: ${sound}` : this.tvMuted ? 'stumm' : 'Ton an'}` };
+    }
+    return this.tvText;
+  }
+  muteTv() {
+    this.tvMuted = !this.tvMuted;
+    try { localStorage.setItem('tv', this.tvMuted ? 'stumm' : 'an'); } catch (_) { /* egal */ }
+  }
   nextTrailer() {
     const v = this.tv.video;
     if (v) { v.pause(); this.tv.playing = false; }
@@ -516,7 +563,7 @@ export class Store {
     if (!this.tour && far < 13) this.findTrailer(now);
     if (tv.playing) {
       const near = Math.max(0, 1 - far / 11);
-      tv.volume?.(near * near * 0.75);
+      tv.volume?.(this.tvMuted ? 0 : near * near * 0.75);
       // Ausser Hoerweite anhalten spart Bandbreite
       if (far > 14 && !tv.paused) { tv.video.pause(); tv.paused = true; }
       else if (far < 12 && tv.paused) { tv.video.play().catch(() => {}); tv.paused = false; }
@@ -527,10 +574,14 @@ export class Store {
       g.fillStyle = '#000'; g.fillRect(0, 0, 384, 288);
       const h = Math.min(288, (384 * v.videoHeight) / (v.videoWidth || 1) || 216);
       g.drawImage(v, 0, (288 - h) / 2, 384, h);
-      if (v.currentTime < 6 && tv.trailer) {
+      if (tv.trailer) {
         g.fillStyle = 'rgba(11,42,117,.85)'; g.fillRect(0, 240, 384, 34);
         g.fillStyle = '#fff'; g.textAlign = 'left'; g.textBaseline = 'middle';
         T.fitText(g, tv.trailer, 356, 26, '600'); g.fillText(tv.trailer, 14, 258);
+      }
+      if (this.tvMuted) {
+        g.fillStyle = '#4fe07a'; g.textAlign = 'right'; g.textBaseline = 'middle';
+        g.font = `600 30px ${T.FONT}`; g.fillText('STUMM', 366, 34);
       }
       this.crt(g, now);
       tv.tex.needsUpdate = true;
@@ -831,10 +882,14 @@ export class Store {
     const near = this.plan.bays.filter((b) => b.mesh && Math.hypot(b.x - c.x, b.z - c.z) < REACH + 1).map((b) => b.mesh);
     if (this.hover) { this.gap.matrixWorld.copy(this.hover.home); near.push(this.gap); }
     this.ray.far = 5.5; // Verkaeufer und Fernseher gehen auch ueber den Tresen
-    const hit = this.ray.intersectObjects([...near, ...this.posters, ...this.targets], false)[0];
+    const hit = this.ray.intersectObjects([...near, ...this.posters, ...this.targets, this.bin], false)[0];
     if (!hit) return null;
     if (hit.object.userData.act) return { act: hit.object.userData.act, item: hit.object.userData.act.item };
     if (hit.distance > REACH) return null;
+    if (hit.object === this.bin) {
+      const gap = (m) => m.position.distanceTo(hit.point), near = this.bin.userData.covers.sort((a, b) => gap(a) - gap(b))[0];
+      return near ? { item: near.userData.poster, poster: near } : null;
+    }
     if (hit.object === this.gap) return this.hover;
     if (hit.object.userData.poster) return { item: hit.object.userData.poster, poster: hit.object };
     const bay = hit.object.userData.bay, i = Math.floor(hit.faceIndex / 2);

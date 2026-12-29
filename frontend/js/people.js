@@ -141,12 +141,13 @@ export class Person {
       g.rotation.y += d * k;
       this.headPitch += (this.to.p - this.headPitch) * k;
       this.eyeY += (this.to.e - this.eyeY) * k;
+      this.lift = (this.lift || 0) + ((this.to.l || 0) - (this.lift || 0)) * k;
       const v = far ? 0 : Math.hypot(g.position.x - px, g.position.z - pz) / Math.max(dt, 0.001);
       this.speed += (v - this.speed) * k;
     }
     // Geduckt: Rumpf runter, Knie angedeutet. Gesprungen: ganze Figur hoch
     const crouch = now < (this.koUntil || 0) + 500 ? 0 : Math.max(0, Math.min(1, (1.66 - this.eyeY) / 0.74));
-    g.position.y = Math.max(0, this.eyeY - 1.66);
+    g.position.y = this.lift || 0;
     this.shadow.position.y = 0.02 - g.position.y;
     this.top.position.y = 0.84 - crouch * 0.42;
     this.top.rotation.x = -crouch * 0.35;
@@ -177,7 +178,7 @@ export class Person {
     this.fall = (this.fall || 0) + ((now < (this.koUntil || 0) ? 1 : 0) - (this.fall || 0)) * k;
     this.group.rotation.order = 'YXZ';
     this.group.rotation.x = this.fall * 1.5;
-    if (this.fall > 0.02) { g.position.y = this.fall * 0.14; this.shadow.position.y = 0; }
+    if (this.fall > 0.02) { g.position.y += this.fall * 0.14; this.shadow.position.y = 0; }
     left.rotation.x += (aim[0] - left.rotation.x) * k;
     left.rotation.z = -0.06;
     right.rotation.x += (aim[1] - right.rotation.x) * k;

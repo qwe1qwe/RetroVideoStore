@@ -18,6 +18,7 @@ deiner Bibliothek steht wirklich im Laden, der Raum wächst mit der Sammlung.
 - **Wunschbrett „Gesucht“** neben der Kasse: fehlende Titel anfragen, alle sehen die Liste.
   Sobald ein Titel in der Bibliothek ist, fällt er von selbst vom Brett
 - **Trailer auf dem Röhrenfernseher** über der Kasse, sofern Plex zu den Filmen welche hat
+- **Grabbelkiste** mit zufälligen Filmen aus der Bibliothek, jeden Tag andere
 - **Verkäufer** mit Tipps nach dem, was du zuletzt gesehen hast
 - **Tageszeit und Deko**: Blick auf die Straße nach Uhrzeit, Schnee im Dezember, dazu Schmuck zu
   Valentinstag (14.2.), Ostern (Gründonnerstag bis Ostermontag), Halloween (Oktober), Weihnachten
@@ -32,13 +33,16 @@ deiner Bibliothek steht wirklich im Laden, der Raum wächst mit der Sammlung.
 | `W` `A` `S` `D` / Pfeile, Maus | laufen, umsehen (`Shift` = schneller) |
 | Klick oder `E` | Hülle nehmen / zurückstellen |
 | `R` oder ziehen | Hülle umdrehen |
+| `O` | Titel in Plex öffnen |
 | `Strg` oder `C` | ducken (halten oder antippen), `Strg` nur im Vollbild |
 | `X` oder Rechtsklick | boxen (fünf Treffer in acht Sekunden sind ein K. o.) |
 | `Q` / `T` | winken / auf die anvisierte Hülle zeigen |
+| `U` | Fernseher stumm / Ton an (auch Rechtsklick auf den Fernseher) |
 | `G` | zu dem Film gehen, auf den jemand zeigt |
 | `P` / `B` | wer ist im Laden / Wunschbrett |
 | `N` / `V` | Ton / Vollbild an und aus |
-| `Leertaste` | springen |
+| `Leertaste` | springen, auch auf Theke und Grabbelkiste |
+| `Tab` (halten) | zeigt, wer gerade im Laden ist |
 | `F` / `L` / `M` | Suche / Ladenplan / Merkliste |
 | `Esc` | Maus freigeben |
 

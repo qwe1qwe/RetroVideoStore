@@ -97,6 +97,7 @@ app.get('/api/state', async (req, res) => {
     user: sess.s.user || null,
     server: sess.s.serverName || null,
     hasServer: !!sess.s.serverBase,
+    serverId: sess.s.serverId || null,
   });
 });
 

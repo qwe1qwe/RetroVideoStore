@@ -49,7 +49,7 @@ export function attachRooms(server, getSessionBySid) {
       let m;
       try { m = JSON.parse(data); } catch (_) { return; }
       if (m?.t === 'pos') {
-        peer.pos = { x: num(m.x, 5000), z: num(m.z, 5000), y: num(m.y, 1e4), p: num(m.p, 2), e: num(m.e, 5), h: key(m.h) };
+        peer.pos = { x: num(m.x, 5000), z: num(m.z, 5000), y: num(m.y, 1e4), p: num(m.p, 2), e: num(m.e, 5), l: num(m.l, 3), h: key(m.h) };
         others({ t: 'pos', id: peer.id, pos: peer.pos });
       } else if (m?.t === 'wave') others({ t: 'wave', id: peer.id });
       else if (m?.t === 'punch') punch(peer, room, m.to);

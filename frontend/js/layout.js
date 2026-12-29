@@ -158,8 +158,8 @@ export function planStore(items, watchlist) {
   // Kasse rechts vorn, Hindernisse fuer die Kollision
   const counter = { x: x1 - 3.2, z: LOBBY - 3, w: 3.6, d: 0.8 };
   const colliders = gondolas.map((g) => [g.x - BAY_D, g.x + BAY_D, -g.len - 0.03, 0.03]);
-  colliders.push([counter.x - counter.w / 2, counter.x + counter.w / 2, counter.z - counter.d / 2, counter.z + counter.d / 2]);
-  colliders.push([x0 + 3.0, x0 + 3.9, LOBBY - 2.9, LOBBY - 2.0]); // Grabbelkiste
+  colliders.push([counter.x - counter.w / 2, counter.x + counter.w / 2, counter.z - counter.d / 2, counter.z + counter.d / 2, 1.0]); // letzter Wert: Hoehe, man kann draufspringen
+  colliders.push([x0 + 3.0, x0 + 3.9, LOBBY - 2.9, LOBBY - 2.0, 0.76]); // Grabbelkiste
   for (const b of wlBays) colliders.push(b.x === x0 ? [x0, x0 + BAY_D, b.z - 0.5, b.z + 0.5] : [x1 - BAY_D, x1, b.z - 0.5, b.z + 0.5]);
   if (items.length) colliders.push([mid - wallN - 0.6, mid + wallN + 0.6, room.z0, room.z0 + BAY_D]);
 

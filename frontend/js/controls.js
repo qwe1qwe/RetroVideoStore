@@ -12,7 +12,7 @@ export class Controls {
     this.x = 0; this.z = 0; this.yaw = 0; this.pitch = 0;
     this.vx = 0; this.vz = 0; this.walked = 0;
     this.enabled = false;
-    this.eye = EYE; this.lift = 0; this.vy = 0;
+    this.eye = EYE; this.lift = 0; this.vy = 0; this.grounded = true;
     this.duck = false; this.duckAt = 0; this.ctrl = false;
     this.keys = {};
     this.stick = { x: 0, y: 0 };
@@ -97,7 +97,21 @@ export class Controls {
     } catch (_) { /* ohne Vollbild geht es mit C zum Ducken weiter */ }
   }
   toggleDuck() { this.duck = !this.duck; this.duckAt = this.duck ? performance.now() : 0; }
-  jump() { if (this.lift === 0 && !this.floored) { this.vy = 3.4; this.duck = false; } }
+  jump() {
+    if (!this.grounded || this.floored) return;
+    // Vor einer Theke oder Kiste reicht der Sprung gerade hinauf
+    const fx = -Math.sin(this.yaw) * 0.55, fz = -Math.cos(this.yaw) * 0.55;
+    const up = Math.max(this.ground(this.x + fx, this.z + fz), this.ground(this.x + fx * 0.4, this.z + fz * 0.4)) - this.lift;
+    this.vy = up > 0.05 ? Math.max(3.4, Math.sqrt(2 * 9.8 * (up + 0.2))) : 3.4;
+    this.duck = false;
+    this.grounded = false;
+  }
+  // Hoehe der Standflaeche: Boden oder das, worauf man springen kann
+  ground(x, z) {
+    let h = 0;
+    for (const [a, b, c, d, top] of this.colliders) if (top && x > a - RADIUS && x < b + RADIUS && z > c - RADIUS && z < d + RADIUS) h = Math.max(h, top);
+    return h;
+  }
   // Treffer: wegstossen, kurz keine Kontrolle; bei K.o. liegt man am Boden
   knock(dx, dz, force, ko) {
     this.vx = dx * force; this.vz = dz * force;
@@ -156,7 +170,7 @@ export class Controls {
   blocked(x, z) {
     const r = this.room;
     if (r && (x < r.x0 + RADIUS || x > r.x1 - RADIUS || z < r.z0 + RADIUS || z > r.z1 - RADIUS)) return true;
-    return this.colliders.some(([a, b, c, d]) => x > a - RADIUS && x < b + RADIUS && z > c - RADIUS && z < d + RADIUS);
+    return this.colliders.some(([a, b, c, d, top]) => !(top && this.lift >= top - 0.04) && x > a - RADIUS && x < b + RADIUS && z > c - RADIUS && z < d + RADIUS);
   }
   update(dt) {
     let mx = 0, mz = 0;
@@ -178,12 +192,15 @@ export class Controls {
     const nx = this.x + this.vx * dt, nz = this.z + this.vz * dt;
     if (!this.blocked(nx, this.z)) this.x = nx; else this.vx = 0; // an Regalen entlanggleiten
     if (!this.blocked(this.x, nz)) this.z = nz; else this.vz = 0;
-    if (this.lift === 0) this.walked += Math.hypot(this.vx, this.vz) * dt;
+    if (this.grounded) this.walked += Math.hypot(this.vx, this.vz) * dt;
     this.eye += ((this.floored > 0.5 ? 0.35 : this.duck ? EYE_LOW : EYE) - this.eye) * e;
-    if (this.vy || this.lift) {
+    const floor = this.ground(this.x, this.z);
+    if (this.vy || this.lift > floor) {
+      this.grounded = false;
       this.vy -= 9.8 * dt;
       this.lift += this.vy * dt;
-      if (this.lift <= 0) { this.lift = 0; this.vy = 0; }
+      if (this.lift > 1.45) { this.lift = 1.45; this.vy = Math.min(0, this.vy); } // Decke
     }
+    if (this.lift <= floor && this.vy <= 0) { this.lift = floor; this.vy = 0; this.grounded = true; }
   }
 }

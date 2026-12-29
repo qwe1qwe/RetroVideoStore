@@ -64,7 +64,15 @@ export class Sound {
   }
   take() { this.burst(2300, 3, 0.2, 0.05); this.burst(1500, 4, 0.16, 0.07, 0.07); }
   put() { this.burst(1300, 3, 0.2, 0.06); this.burst(520, 2, 0.22, 0.09, 0.05); }
-  bell() { this.tone(1318, 0.07, 0.9); this.tone(1046, 0.07, 1.2, 0.22); }
+  // Tuerklocke: "Ding" (E5), dann tiefer "Dong" (C5), mit Obertoenen wie ein Klangstab
+  bell() {
+    for (const [f, at, len] of [[659.3, 0, 1.6], [523.3, 0.55, 2.4]]) {
+      this.tone(f, 0.22, len, at);
+      this.tone(f * 2, 0.07, len * 0.6, at);
+      this.tone(f * 3.01, 0.035, len * 0.35, at);
+      this.tone(f * 5.4, 0.015, 0.12, at);
+    }
+  }
   swing() { this.burst(700, 0.7, 0.07, 0.13); }
   hit(v = 1) { this.burst(170, 0.8, 0.5 * v, 0.16); this.burst(1100, 1, 0.12 * v, 0.06); }
   // Rakete draussen, durch die Scheibe gedaempft und mit Abstand leiser

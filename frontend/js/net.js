@@ -51,7 +51,7 @@ export class Net {
   position(now, c, held) {
     if (now < this.nextSend) return;
     this.nextSend = now + 100;
-    const m = JSON.stringify({ t: 'pos', x: +c.x.toFixed(2), z: +c.z.toFixed(2), y: +c.yaw.toFixed(2), p: +c.pitch.toFixed(2), e: +(c.eye + c.lift).toFixed(2), h: held || null });
+    const m = JSON.stringify({ t: 'pos', x: +c.x.toFixed(2), z: +c.z.toFixed(2), y: +c.yaw.toFixed(2), p: +c.pitch.toFixed(2), e: +c.eye.toFixed(2), l: +c.lift.toFixed(2), h: held || null });
     if (m === this.sent || this.ws?.readyState !== 1) return;
     this.sent = m;
     this.ws.send(m);

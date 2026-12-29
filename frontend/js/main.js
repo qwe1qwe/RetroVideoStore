@@ -54,7 +54,8 @@ function makeStore() {
     return false;
   }
   store.sound = sound;
-  store.controls.onPunch = () => punch();
+  store.controls.onPunch = () => (labelled?.tv ? store.muteTv() : punch());
+  if (store.controls.touch) store.hintKey = '';
   if (store.controls.touch) document.body.classList.add('touch');
   store.controls.bindStick($('#stick'), $('#stick i'));
   return true;
@@ -82,6 +83,8 @@ function showLabel(item) {
   const l = $('#label');
   l.hidden = !item;
   document.body.classList.toggle('aiming', !!item);
+  document.body.classList.toggle('at-tv', !!item?.tv);
+  $('[data-do=take]').textContent = item?.tv ? 'Nächster' : 'Nehmen';
   if (item) l.replaceChildren(item.title || '', node('small', { textContent: item.sub || [item.year, (item.genres || [])[0], item.watched && 'gesehen'].filter(Boolean).join('  ·  ') }));
 }
 async function travel(spot) {
@@ -101,6 +104,9 @@ async function showDetail(item) {
   $('#d-seasons').replaceChildren();
   $('#d-people').textContent = '';
   fill(item);
+  const link = plexLink(item);
+  $('#d-plex').hidden = !link;
+  if (link) $('#d-plex').href = link;
   const shelf = store.find(item);
   $('#d-show').hidden = !shelf || !net.peers.size;
   $('#d-shelf').hidden = !shelf || !store.held?.loose;
@@ -143,6 +149,13 @@ function fill(it) {
   $('#d-genres').textContent = (it.genres || []).join(', ');
   $('#d-summary').textContent = it.summary || '';
   watchButton();
+}
+// Seite des Titels in Plex Web; Merklisten-Titel ohne eigene Datei fuehren zu Plex Discover
+function plexLink(it) {
+  const page = (where, id) => `https://app.plex.tv/desktop/#!/${where}/details?key=${encodeURIComponent('/library/metadata/' + id)}`;
+  if (it.ratingKey && S.serverId) return page('server/' + S.serverId, it.ratingKey);
+  const global = /^plex:\/\/(?:movie|show)\/([a-f0-9]+)$/i.exec(it.plexGuid || '')?.[1];
+  return global ? page('provider/tv.plex.provider.discover', global) : null;
 }
 function watchButton() {
   const b = $('#d-watch');
@@ -343,6 +356,8 @@ async function enter() {
       api('/api/library'),
       api('/api/watchlist/items').catch(() => { toast('Die Merkliste konnte nicht geladen werden'); return { items: [] }; }),
     ]);
+    S.serverId = st.serverId;
+    S.me = (st.user?.username || 'Gast').split('@')[0];
     S.items = lib.items;
     S.byGuid = new Map(S.items.filter((i) => i.plexGuid).map((i) => [i.plexGuid, i]));
     // Vorgemerkte Titel aus der eigenen Bibliothek mit deren Daten zeigen
@@ -389,7 +404,8 @@ function startNet() {
       if (m.fresh && m.name) toast(`${m.name} sucht „${m.title}“`);
     },
     onPunch,
-    onCount: (n) => { document.body.classList.toggle('company', n > 1); $('#people-count').textContent = n; if (S.panel === 'people') drawPeople(); },
+    onCount: (n) => {
+      if (!$('#roster').hidden) drawRoster(); document.body.classList.toggle('company', n > 1); $('#people-count').textContent = n; if (S.panel === 'people') drawPeople(); },
   });
   net.connect();
 }
@@ -468,6 +484,7 @@ function usePad(on) {
   if (!!c.pad === on) return;
   c.pad = on;
   document.body.classList.toggle('pad', on);
+  if (!c.touch) store.hintKey = on ? 'X' : 'U';
   if (on && !S.padSeen) { S.padSeen = true; showPadHelp(true); setTimeout(() => showPadHelp(false), 9000); }
   updateResume();
 }
@@ -491,7 +508,7 @@ const pad = new Pad({
 function padWalk(b) {
   const c = store.controls;
   ({
-    a: () => store.pick(null), b: () => c.toggleDuck(), x: () => c.jump(), y: () => openPanel('plan'),
+    a: () => store.pick(null), b: () => c.toggleDuck(), x: () => (labelled?.tv ? store.muteTv() : c.jump()), y: () => openPanel('plan'),
     rt: punch, r3: punch, lb: wave, rb: () => pointAt(store.hover?.item), back: goToPoint,
     start: () => showPadHelp($('#padhelp').hidden),
     up: () => openPanel('plan'), left: goToWatchlist, right: () => openPanel('people'), down: () => openPanel('wishes'),
@@ -505,6 +522,25 @@ function padPanel(b) {
   else if (b === 'a') document.activeElement?.click?.();
   else if (['up', 'down', 'left', 'right'].includes(b)) moveFocus($('.sheet'), b);
 }
+
+// Tab halten: wer ist gerade da?
+function drawRoster() {
+  const all = [...net.peers.values()];
+  $('#roster').replaceChildren(node('h2', { textContent: `Im Laden: ${all.length + 1}` }), node('ul', {},
+    node('li', {}, node('b', { textContent: S.me }), node('span', { textContent: 'du' })),
+    ...all.map((p) => {
+      const item = S.byKey.get(p.pos?.h);
+      return node('li', {}, node('b', { textContent: p.name }), node('span', { textContent: item ? `schaut sich „${item.title}“ an` : 'stöbert' }));
+    })));
+}
+let rosterT;
+function showRoster(on) {
+  clearInterval(rosterT);
+  if (on) { drawRoster(); rosterT = setInterval(drawRoster, 500); }
+  $('#roster').hidden = !on;
+}
+addEventListener('keyup', (e) => { if (e.key === 'Tab') showRoster(false); });
+addEventListener('blur', () => showRoster(false));
 
 function drawPeople() {
   const list = [...net.peers.values()];
@@ -599,7 +635,7 @@ addEventListener('gamepadconnected', () => { if (S.inside) toast('Controller ver
 // Touch-Knoepfe reagieren sofort beim Aufsetzen, nicht erst beim Loslassen
 const TOUCH = {
   take: () => store.pick(null), jump: () => store.controls.jump(), duck: () => store.controls.toggleDuck(),
-  punch, wave, point: () => pointAt(store.hover?.item),
+  mute: () => store.muteTv(), punch, wave, point: () => pointAt(store.hover?.item),
 };
 document.querySelectorAll('#pads button').forEach((b) => b.addEventListener('pointerdown', (e) => {
   e.preventDefault();
@@ -654,6 +690,7 @@ addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && store.controls.locked) { store.controls.unlock(); return; } // im Vollbild kommt Esc bei uns an
   if (e.key === 'Escape') { if (S.panel) closePanel(false); else closeDetail(false); return; }
   if (e.target.closest?.('input')) return;
+  if (e.key === 'Tab' && !S.panel && !S.item) { e.preventDefault(); if (!e.repeat) showRoster(true); return; }
   const k = e.key.toLowerCase();
   if (k === 'f' || k === '/') { e.preventDefault(); openPanel('search'); }
   else if (k === 'l') S.panel ? closePanel(true) : openPanel('plan');
@@ -663,11 +700,13 @@ addEventListener('keydown', (e) => {
   else if (k === 'n' && !e.repeat) toggleSound();
   else if (k === 'p' && !e.repeat) S.panel ? closePanel(true) : openPanel('people');
   else if (k === 'g' && !e.repeat) goToPoint();
+  else if (k === 'u' && !e.repeat && !S.item && !S.panel) store.muteTv();
   else if (k === 'x' && !e.repeat) punch();
   else if (k === 'q' && !e.repeat && !S.panel) wave();
   else if (k === 't' && !e.repeat && !S.panel) pointAt(S.item || store.hover?.item);
   else if (k === 'e' && !e.repeat) S.item ? closeDetail(true) : !S.panel && store.pick(null);
   else if (k === 'r' && S.item) store.flip();
+  else if (k === 'o' && !e.repeat && S.item && !$('#d-plex').hidden) $('#d-plex').click();
 });
 
 boot();
