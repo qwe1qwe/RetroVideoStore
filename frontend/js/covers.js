@@ -31,7 +31,7 @@ export function drawFallback(g, item, x, y, w, h) {
   const lines = wrap(g, item.title || '', w * 0.84, 5);
   lines.forEach((t, i) => g.fillText(t, x + w / 2, y + h * 0.45 + (i - (lines.length - 1) / 2) * w * 0.16, w * 0.9));
 }
-function sticker(g, x, y, r, bg, fg, text) {
+export function sticker(g, x, y, r, bg, fg, text) {
   g.fillStyle = bg;
   g.beginPath();
   g.arc(x, y, r, 0, 7);

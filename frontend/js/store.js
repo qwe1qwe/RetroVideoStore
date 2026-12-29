@@ -1,7 +1,7 @@
 // Baut den Laden auf und zeichnet ihn.
 import * as THREE from 'three';
 import { Builder } from './geometry.js';
-import { Covers, coverUrl, drawFallback, hashColor } from './covers.js';
+import { Covers, coverUrl, drawFallback, hashColor, sticker } from './covers.js';
 import { Controls } from './controls.js';
 import { planStore, fillWatchlist, slot, shelfY, shelfD, DEPT, ROWS, COLS, BAY_D, BAY_H, CEILING, COVER_W, COVER_H, COVER_T } from './layout.js';
 import * as T from './textures.js';
@@ -57,7 +57,8 @@ export class Store {
   }
 
   // ---------------- Aufbau ----------------
-  build(items, watchlist, onWatchlist) {
+  build(items, watchlist, onWatchlist, serverName) {
+    this.serverName = (serverName || '').trim().toLocaleUpperCase('de');
     this.dispose();
     const plan = planStore(items, watchlist);
     this.plan = plan;
@@ -309,7 +310,12 @@ export class Store {
     this.add(new THREE.PlaneGeometry(W, 2), basic({ color: '#bcd4ff', transparent: true, opacity: 0.07, side: THREE.DoubleSide }), cx, 1.5, z1 - 0.01, Math.PI);
 
     const s = (w2, h2, bg, fg, draw) => this.tex(T.signCanvas(w2, h2, bg, fg, draw));
-    this.plane(3.4, 0.62, s(1024, 186, '#0b2a75', '#fff', (g, a, c) => T.logo(g, a / 2, c / 2 + 8, 150)), cx, 2.9, z1 - 0.02, Math.PI);
+    this.plane(3.4, 0.62, s(1024, 186, '#0b2a75', '#fff', (g, a, c) => {
+      if (!this.serverName) { T.logo(g, a / 2, c / 2 + 8, 150); return; }
+      g.fillStyle = '#ffd21f';
+      T.fitText(g, this.serverName, a - 60, 150);
+      g.fillText(this.serverName, a / 2, c / 2 + 8, a - 60);
+    }), cx, 2.9, z1 - 0.02, Math.PI);
     this.plane(1.9, 0.42, s(640, 140, '#ffd21f', '#0b2a75', (g, a, c) => { T.fitText(g, 'KASSE', a, 130); g.fillText('KASSE', a / 2, c / 2 + 8); }), x, 2.55, z);
     this.plane(1.9, 0.42, s(640, 140, '#ffd21f', '#0b2a75', (g, a, c) => { T.fitText(g, 'KASSE', a, 130); g.fillText('KASSE', a / 2, c / 2 + 8); }), x, 2.55, z - 0.01, Math.PI);
     this.plane(2.2, 0.42, s(740, 140, '#1546b8', '#fff', (g, a, c) => T.logo(g, a / 2, c / 2 + 6, 112)), x + 0.4, 0.33, f - 0.012, Math.PI);
@@ -321,7 +327,7 @@ export class Store {
     const tv = new Builder();
     tv.box(-0.42, -0.34, -0.5, 0.42, 0.34, 0, '#23252c');
     tv.box(-0.02, 0.34, -0.3, 0.02, 0.7, -0.26, '#555');
-    const tvX = counter.x - counter.w / 2 - 1, tvZ = z1 - 1.2;
+    const tvX = counter.x, tvZ = z1 - 1.2;
     const [tc, tg] = T.canvas(384, 288);
     this.tv = { ctx: tg, tex: this.tex(tc), next: 0, art: null };
     const group = new THREE.Group();
@@ -432,8 +438,17 @@ export class Store {
   dressCase(item) {
     const { front, spine, spine2, back } = this.case.userData;
     const [c, g] = T.canvas(400, 600);
-    drawFallback(g, item, 0, 0, 400, 600);
+    let cover = null;
+    const paint = () => {
+      if (cover) g.drawImage(cover, 0, 0, 400, 600);
+      else drawFallback(g, item, 0, 0, 400, 600);
+      if (item.watched) sticker(g, 347, 53, 39, '#1d9a55', '#fff', '✓');
+      if (this.covers.onWatchlist(item)) sticker(g, 53, 53, 39, '#ffd21f', '#0b2a75', '★');
+      if (front.material.map) front.material.map.needsUpdate = true;
+    };
+    paint();
     this.setFace(front, this.tex(c));
+    this.repaintCase = paint;
     const token = (this.caseToken = {});
     const [sc, sg] = T.canvas(64, 600);
     sg.fillStyle = item.avg || hashColor(item, 45, 24); sg.fillRect(0, 0, 64, 600);
@@ -453,8 +468,8 @@ export class Store {
       const img = new Image();
       img.onload = () => {
         if (this.caseToken !== token) return;
-        g.drawImage(img, 0, 0, 400, 600);
-        front.material.map.needsUpdate = true;
+        cover = img;
+        paint();
         next?.();
       };
       img.src = url;
@@ -586,6 +601,7 @@ export class Store {
     fillWatchlist(this.plan.wlBays, list);
     this.plan.wlBays.forEach((b) => this.covers.buildBay(b));
     this.covers.refresh(guid);
+    if (this.case.visible) this.repaintCase();
   }
 
   frame(now) {

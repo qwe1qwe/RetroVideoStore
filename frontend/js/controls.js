@@ -3,6 +3,8 @@ const KEYS = { KeyW: 'f', ArrowUp: 'f', KeyS: 'b', ArrowDown: 'b', KeyA: 'l', Ar
 const RADIUS = 0.28;
 const EYE = 1.66;
 const EYE_LOW = 0.92;
+// Strg+W & Co. gibt Chrome nur im Vollbild und nur ueber https oder localhost frei
+export const canLockKeys = !!(window.isSecureContext && navigator.keyboard?.lock && document.documentElement.requestFullscreen);
 
 export class Controls {
   constructor(dom, { onPick, onLockChange }) {
@@ -22,6 +24,8 @@ export class Controls {
 
     addEventListener('keydown', (e) => {
       if (e.target.closest?.('input,textarea') || e.metaKey || e.altKey) return;
+      if (e.ctrlKey && this.enabled) e.preventDefault();
+      if (e.key === 'Control' && !this.keysLocked) { this.ctrl = true; return; } // sonst waere Strg+W der Tab
       if (e.key === 'Control' || (e.code === 'KeyC' && !e.ctrlKey)) {
         // Halten duckt solange gedrueckt, kurzes Antippen bleibt geduckt
         if (this.enabled && !e.repeat) { this.duck = !this.duck; this.duckAt = this.duck ? performance.now() : 0; }
@@ -80,11 +84,21 @@ export class Controls {
     dom.addEventListener('pointerup', end);
     dom.addEventListener('pointercancel', end);
   }
+  get keysLocked() { return canLockKeys && !!document.fullscreenElement; }
+  async fullscreen(on) {
+    try {
+      if (!on) { if (document.fullscreenElement) await document.exitFullscreen(); return; }
+      if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+      await navigator.keyboard.lock();
+    } catch (_) { /* ohne Vollbild geht es mit C zum Ducken weiter */ }
+  }
   get locked() { return document.pointerLockElement === this.dom; }
   async lock() {
     if (this.noLock || this.locked) return;
     try {
-      await this.dom.requestPointerLock();
+      const lock = this.dom.requestPointerLock(); // vor dem Vollbild, das verbraucht den Klick
+      if (canLockKeys && !this.windowed && !document.fullscreenElement) this.fullscreen(true);
+      await lock;
     } catch (e) {
       // Kurz nach Esc sperrt der Browser das Einrasten; nur echte Verbote schalten um
       if (e.name === 'NotSupportedError' || e.name === 'WrongDocumentError') this.noLock = true;

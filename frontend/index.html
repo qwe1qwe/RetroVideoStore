@@ -26,19 +26,21 @@
     <button data-panel="search" class="btn"><span>Suchen</span><kbd>F</kbd></button>
     <button data-panel="plan" class="btn"><span>Ladenplan</span><kbd>L</kbd></button>
     <button id="go-watchlist" class="btn">Merkliste <b id="wl-count">0</b><kbd>M</kbd></button>
-    <button id="logout" class="btn quiet">Abmelden</button>
+    <button id="full" class="btn quiet"><span>Vollbild</span><kbd>V</kbd></button>
+    <button id="logout" class="btn">Abmelden</button>
   </header>
   <div id="cross" aria-hidden="true"></div>
   <div id="label" class="label" hidden></div>
   <div id="stick" aria-hidden="true"><i></i></div>
   <button id="resume" class="resume" hidden>
     <strong>Klicken zum Umsehen</strong>
-    <span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> laufen <kbd>Shift</kbd> schneller <kbd>Strg</kbd> ducken <kbd>Leertaste</kbd> springen <kbd>Klick</kbd> Film nehmen <kbd>Esc</kbd> Maus frei</span>
+    <span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> laufen <kbd>Shift</kbd> schneller <kbd id="duck-key">Strg</kbd> ducken <kbd>Leertaste</kbd> springen <kbd>Klick</kbd> Film nehmen <kbd>Esc</kbd> Maus frei</span>
   </button>
 </div>
 
 <aside id="detail" class="detail" hidden aria-label="Details">
   <h2 id="d-title"></h2>
+  <p id="d-seen" class="seen-tag" hidden></p>
   <p id="d-meta" class="meta"></p>
   <p id="d-genres" class="meta"></p>
   <p id="d-summary"></p>

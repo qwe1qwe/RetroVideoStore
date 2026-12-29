@@ -1,4 +1,5 @@
 import { Store } from './store.js';
+import { canLockKeys } from './controls.js';
 import { DEPT, BAY_D } from './layout.js';
 import { coverUrl } from './covers.js';
 
@@ -116,8 +117,11 @@ function fill(it) {
     it.type === 'show' ? it.childCount && `${it.childCount} ${it.childCount === 1 ? 'Staffel' : 'Staffeln'}` : it.duration && Math.round(it.duration / 60000) + ' Min.',
     it.contentRating,
     rating && `Bewertung ${Number(rating).toLocaleString('de', { maximumFractionDigits: 1 })}`,
-    it.watched && 'gesehen',
   ].filter(Boolean).join('  ·  ');
+  const seen = $('#d-seen'), some = it.type === 'show' && it.viewedLeafCount > 0;
+  seen.hidden = !it.watched && !some;
+  seen.classList.toggle('part', !it.watched);
+  seen.textContent = it.watched ? '✓ Gesehen' : `${it.viewedLeafCount} von ${it.leafCount} Folgen gesehen`;
   $('#d-genres').textContent = (it.genres || []).join(', ');
   $('#d-summary').textContent = it.summary || '';
   watchButton();
@@ -311,7 +315,8 @@ async function enter() {
   btn.hidden = true;
   $('#login-status').textContent = 'Die Regale werden eingeräumt';
   try {
-    const [lib, wl] = await Promise.all([
+    const [st, lib, wl] = await Promise.all([
+      api('/api/state'),
       api('/api/library'),
       api('/api/watchlist/items').catch(() => { toast('Die Merkliste konnte nicht geladen werden'); return { items: [] }; }),
     ]);
@@ -321,7 +326,7 @@ async function enter() {
     S.watch = wl.items.map((w) => S.byGuid.get(w.plexGuid) || w);
     setWatch();
     if (!S.items.length) throw new Error('empty');
-    store.build(S.items, S.watch, onWatchlist);
+    store.build(S.items, S.watch, onWatchlist, st.server);
   } catch (e) {
     $('#login-status').textContent = e.message === 'empty' ? 'In deinem Plex gibt es keine Film- oder Serien-Bibliothek.' : 'Deine Bibliothek konnte nicht geladen werden. Läuft dein Plex-Server?';
     btn.textContent = 'Neu anmelden';
@@ -342,6 +347,15 @@ $('#resume').onclick = resume;
 $('#logout').onclick = async () => { await api('/api/logout', { method: 'POST' }).catch(() => {}); location.reload(); };
 const goToWatchlist = () => { closeDetail(true); goToBay(store.plan.wlBays[Math.min(1, store.plan.wlBays.length - 1)]); };
 $('#go-watchlist').onclick = goToWatchlist;
+const toggleFull = () => {
+  const c = store.controls;
+  c.windowed = !!document.fullscreenElement;
+  c.fullscreen(!c.windowed);
+};
+$('#full').onclick = toggleFull;
+$('#full').hidden = !canLockKeys;
+$('#duck-key').textContent = canLockKeys ? 'Strg' : 'C';
+document.addEventListener('fullscreenchange', () => { $('#full span').textContent = document.fullscreenElement ? 'Vollbild beenden' : 'Vollbild'; });
 document.querySelectorAll('[data-panel]').forEach((b) => { b.onclick = () => openPanel(b.dataset.panel); });
 document.querySelectorAll('.close').forEach((b) => { b.onclick = () => closePanel(true); });
 $('#panel').addEventListener('click', (e) => { if (e.target.id === 'panel') closePanel(true); });
@@ -369,11 +383,13 @@ addEventListener('keydown', (e) => {
     if (e.code !== 'KeyE' || !store.controls.enabled) return;
     e.preventDefault();
   }
+  if (e.key === 'Escape' && store.controls.locked) { store.controls.unlock(); return; } // im Vollbild kommt Esc bei uns an
   if (e.key === 'Escape') { if (S.panel) closePanel(false); else closeDetail(false); return; }
   if (e.target.closest?.('input')) return;
   const k = e.key.toLowerCase();
   if (k === 'f' || k === '/') { e.preventDefault(); openPanel('search'); }
   else if (k === 'l') S.panel ? closePanel(true) : openPanel('plan');
+  else if (k === 'v' && canLockKeys && !e.repeat) toggleFull();
   else if (k === 'm' && !e.repeat) goToWatchlist();
   else if (k === 'e' && !e.repeat) S.item ? closeDetail(true) : !S.panel && store.pick(null);
   else if (k === 'r' && S.item) store.flip();
