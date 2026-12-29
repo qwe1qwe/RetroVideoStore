@@ -192,7 +192,7 @@ export class Extras {
     // Deckenlampen
     for (let z = r.z1 - 2; z > r.z0 + 0.5; z -= 2.6) for (let x = cx % 1.0 + r.x0 + 1.4; x < r.x1 - 1; x += 2.9) b.box(x - 0.6, 3.15, z - 0.15, x + 0.6, 3.19, z + 0.15, '#fffaf0');
     this.add(b.build(), basic({ vertexColors: true }), 0, 0, 0, 0, g);
-    // Bilanz: gross an der Rueckwand und auf einer Tafel gleich am Eingang
+    // Bilanz gross an der Rueckwand
     const s = a.stats, pct = (n, all) => (all ? Math.round((n / all) * 100) : 0);
     const [c, x] = canvas(1536, 768);
     x.fillStyle = '#12233a'; x.fillRect(0, 0, 1536, 768);
@@ -213,10 +213,7 @@ export class Extras {
     x.fillStyle = '#ffffff'; x.font = `600 50px ${FONT}`;
     x.fillText(s.movies + s.shows + s.started ? `${nf.format(s.episodes)} Folgen gesehen${s.started ? `, ${nf.format(s.started)} ${s.started === 1 ? 'Serie' : 'Serien'} angefangen` : ''}` : 'Hier füllt sich dein Regal, sobald du etwas gesehen hast', 768, 640, 1440);
     const t = toTexture(c);
-    // Tafel links neben dem Weg, schraeg zum Eingang gedreht
-    this.add(new THREE.PlaneGeometry(2.6, 1.3), basic({ map: t }), cx - 2.0, 1.55, r.z1 - 3.4, 0.5, g);
     this.add(new THREE.PlaneGeometry(2.6, 1.3), basic({ map: t }), cx, 2.45, r.z0 + 0.03, 0, g);
-    for (const p of [-1.1, 1.1]) this.add(new THREE.CylinderGeometry(0.02, 0.02, 0.9, 8), basic({ color: '#9aa3b5' }), cx - 2.0 + Math.cos(0.5) * p, 0.45, r.z1 - 3.42 - Math.sin(0.5) * p, 0, g);
     this.doorway({ ...a.exit, parent: g }, 'AUSGANG', { title: 'Ausgang', sub: 'zurück in den Laden' }, a.back);
   }
 

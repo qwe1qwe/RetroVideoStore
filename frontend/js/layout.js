@@ -152,8 +152,10 @@ function planArchive(items, mid, front) {
     if (x) x += 0.9;
     while (queue.length) {
       const len = Math.min(side, Math.ceil(queue.length / 2));
-      gondolas.push({ x, len, dept: queue[0].dept });
-      const put = (z, rot) => { const b = queue.shift(); if (b) bays.push({ ...b, range: '', x, z: z0 + z, rot, feature: true, annex: true, seen: true }); };
+      const { dept } = queue[0];
+      gondolas.push({ x, len, dept });
+      // Geht die Zahl nicht auf, steht am Ende ein leeres Regal statt einer Luecke
+      const put = (z, rot) => { bays.push({ items: [], title: '', dept, ...queue.shift(), range: '', x, z: z0 + z, rot, feature: true, annex: true, seen: true }); };
       for (let i = 0; i < len; i++) put(-(i + 0.5), Math.PI / 2);
       for (let i = 0; i < len; i++) put(-(len - i - 0.5), -Math.PI / 2);
       x += step;
