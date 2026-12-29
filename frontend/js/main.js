@@ -213,19 +213,15 @@ function setWatch() {
 function openPanel(name) {
   if (!S.inside) return;
   if (S.item) closeDetail(false);
+  if (S.panel) closePanel(false); // meldet auch vom Quiz ab
   S.panel = name;
   store.controls.enabled = false;
   store.controls.unlock();
   $('#panel').hidden = false;
-  $('#p-search').hidden = name !== 'search';
-  $('#p-plan').hidden = name !== 'plan';
+  // Genau ein Fenster zeigen, alle anderen ausblenden
+  document.querySelectorAll('.sheet > [id^="p-"]').forEach((p) => { p.hidden = p.id !== 'p-' + name; });
   updateResume();
-  $('#p-people').hidden = name !== 'people';
-  $('#p-wishes').hidden = name !== 'wishes';
-  $('#p-servers').hidden = name !== 'servers';
-  $('#p-quiz').hidden = name !== 'quiz';
   if (name === 'quiz') { $('#quiz-info').textContent = 'Gleich geht es los'; $('#quiz-img').removeAttribute('src'); drawQuiz(); net.send({ t: 'quizjoin' }); return; }
-  $('#p-film').hidden = name !== 'film';
   if (name === 'film') { program = null; drawFilm(); filmSearch(); if (!store.controls.touch && !store.controls.pad && !film()) $('#film-q').focus(); }
   else if (name === 'servers') drawServers();
   else if (name === 'people') drawPeople();
