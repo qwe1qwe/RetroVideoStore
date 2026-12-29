@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Retro Video Store</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Monoton&family=VT323&family=Oswald:wght@400;600;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+<!-- ============ LOGIN ============ -->
+<div id="login" class="login-screen">
+  <div class="login-box">
+    <div class="neon neon-lg">RETRO<span>VIDEO</span></div>
+    <p class="tagline">be kind, rewind.</p>
+    <p class="login-text">Melde dich mit deinem Plex-Konto an, um deinen Videothek-Store zu betreten.</p>
+    <button id="plex-login-btn" class="plex-btn">Mit Plex anmelden</button>
+    <div id="login-status" class="login-status"></div>
+  </div>
+  <div class="scanlines"></div>
+</div>
+
+<!-- ============ HUD ============ -->
+<header id="hud" class="hud hidden">
+  <div class="hud-left">
+    <span class="neon neon-sm">RETRO<span>VIDEO</span></span>
+  </div>
+  <nav class="hud-nav">
+    <button data-view="movies" class="nav-tab active">🎬 Filme</button>
+    <button data-view="shows" class="nav-tab">📺 Serien</button>
+    <button data-view="watchlist" class="nav-tab">⭐ Merkliste <b id="wl-count">0</b></button>
+  </nav>
+  <div class="hud-right">
+    <input id="search" class="search" type="text" placeholder="Suchen…" />
+    <span id="user-name" class="user-name"></span>
+    <button id="logout" class="ghost-btn" title="Abmelden">⏻</button>
+  </div>
+</header>
+
+<!-- ============ STORE ============ -->
+<main id="store" class="store hidden">
+  <div class="ceiling"></div>
+  <div id="aisles" class="aisles"></div>
+  <div class="floor"></div>
+  <div id="loading" class="store-loading hidden"><div class="spinner"></div><span>Lade Regale…</span></div>
+</main>
+
+<!-- hint -->
+<div id="scroll-hint" class="scroll-hint hidden">← scrollen →</div>
+
+<!-- ============ DETAIL MODAL ============ -->
+<div id="modal" class="modal hidden">
+  <div class="modal-backdrop"></div>
+  <div class="modal-card">
+    <button class="modal-close" id="modal-close">✕</button>
+    <div class="modal-art" id="modal-art"></div>
+    <div class="modal-body">
+      <div class="modal-cover" id="modal-cover"></div>
+      <div class="modal-info">
+        <h2 id="modal-title"></h2>
+        <div class="modal-meta" id="modal-meta"></div>
+        <div class="modal-badges" id="modal-badges"></div>
+        <p class="modal-summary" id="modal-summary"></p>
+        <div class="modal-actions">
+          <button id="wl-toggle" class="plex-btn small">⭐ Auf Merkliste</button>
+          <button id="seasons-btn" class="ghost-btn hidden">📺 Staffeln</button>
+        </div>
+        <div id="seasons" class="seasons hidden"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
