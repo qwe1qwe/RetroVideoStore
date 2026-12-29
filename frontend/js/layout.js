@@ -131,20 +131,24 @@ export function collectorShelves(items, max, now = Date.now()) {
 
 // Meine Sammlung: alles Gesehene, nach Jahr der letzten Wiedergabe, Neuestes zuerst.
 // Der Raum ist so gross wie die eigene Sammlung und daher bei jedem anders.
-function planArchive(items, mid, front) {
+function planArchive(items, mid, front, others) {
   const seen = items.filter((i) => i.watched), bays = [], gondolas = [], colliders = [];
   const started = items.filter((i) => i.type === 'show' && !i.watched && i.seenLeaves > 0);
   const recent = (a, b) => (b.viewedAt || 0) - (a.viewedAt || 0) || collator.compare(sortKey(a), sortKey(b));
+  // Weitere Bibliotheken stehen in eigenen Reihen hinter Filmen und Serien
+  const extra = new Map(others.map((l) => ['lib:' + l.key, l]));
+  const deptOf = (i) => (extra.has('lib:' + i.lib) ? 'lib:' + i.lib : i.type);
+  const begun = (dept) => chunk(started.filter((i) => deptOf(i) === dept).sort(recent), 'Angefangen', dept);
   const shelves = (dept, label) => {
     const years = new Map();
-    for (const i of seen.filter((s) => s.type === dept).sort(recent)) {
+    for (const i of seen.filter((s) => deptOf(s) === dept).sort(recent)) {
       const y = i.viewedAt ? new Date(i.viewedAt * 1000).getFullYear() : 'früher';
       if (!years.has(y)) years.set(y, []);
       years.get(y).push(i);
     }
     return [...years].flatMap(([y, list]) => chunk(list, `${label} ${y}`, dept));
   };
-  const depts = [shelves('movie', 'Filme'), [...chunk(started.sort(recent), 'Angefangen', 'show'), ...shelves('show', 'Serien')]].filter((d) => d.length);
+  const depts = [shelves('movie', 'Filme'), [...begun('show'), ...shelves('show', 'Serien')], ...[...extra].map(([d, l]) => [...begun(d), ...shelves(d, l.title)])].filter((d) => d.length);
   const n = depts.reduce((s, d) => s + d.length, 0), step = AISLE + BAY_D * 2;
   const side = Math.max(3, Math.min(14, Math.round(Math.sqrt((n * step) / 2)))), z0 = front - 4.2;
   let x = 0;
@@ -169,10 +173,13 @@ function planArchive(items, mid, front) {
   const movies = items.filter((i) => i.type === 'movie'), shows = items.filter((i) => i.type === 'show');
   const hours = movies.reduce((s, i) => s + (i.watched ? i.duration || 0 : 0), 0) + shows.reduce((s, i) => s + (i.seenLeaves || 0) * (i.duration || 0), 0);
   const done = (list) => list.filter((i) => i.watched).length;
+  const mainMovies = movies.filter((i) => deptOf(i) === 'movie'), mainShows = shows.filter((i) => deptOf(i) === 'show');
   return {
     bays, gondolas, colliders,
     room: { x0: mid - half, x1: mid + half, z0: z0 - (gondolas.length ? side : 1) - 2.6, z1: front },
-    stats: { movies: done(movies), allMovies: movies.length, shows: done(shows), allShows: shows.length, started: started.length, episodes: shows.reduce((s, i) => s + (i.seenLeaves || 0), 0), hours: Math.round(hours / 36e5) },
+    stats: { movies: done(mainMovies), allMovies: mainMovies.length, shows: done(mainShows), allShows: mainShows.length, any: seen.length + started.length,
+      libs: [...extra.values()].map((l) => { const list = items.filter((i) => i.lib === l.key); return { title: l.title, seen: done(list), all: list.length }; }),
+      started: started.length, episodes: shows.reduce((s, i) => s + (i.seenLeaves || 0), 0), hours: Math.round(hours / 36e5) },
   };
 }
 
@@ -356,7 +363,7 @@ export function planStore(all, watchlist, libs = [], areas = []) {
   collectorShelves(items, places.length).forEach((c, i) => {
     bays.push({ items: c.list, title: c.title, dept: 'lager', range: '', ...places[i], feature: true, annex: true });
   });
-  const archive = planArchive(all, mid, room.z0 - 60), ar = archive.room;
+  const archive = planArchive(all, mid, room.z0 - 60, libs.filter((l) => !l.main && DEPT['lib:' + l.key])), ar = archive.room;
   bays.push(...archive.bays);
   Object.assign(archive, {
     door: { x: x0, z: 4.55, ry: Math.PI / 2 }, spawn: { x: mid, z: ar.z1 - 1.3, yaw: 0 },

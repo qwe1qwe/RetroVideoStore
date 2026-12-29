@@ -245,7 +245,17 @@ export class Store {
     const nf = new Intl.NumberFormat('de');
     if (totals.movie + totals.show) {
       const stock = [totals.movie && `${nf.format(totals.movie)} Filme`, totals.show && `${nf.format(totals.show)} Serien`].filter(Boolean).join('  ·  ');
-      this.plane(5.6, 0.7, word(stock.toUpperCase(), '#1546b8', '#ffd21f'), cx, 2.62, room.z0 + 0.03);
+      // Darunter die weiteren Bibliotheken, bei vielen in zwei Zeilen
+      const more = this.plan.wings.filter((w) => !w.closed).map((w) => `${nf.format(w.total)} ${w.title}`.toUpperCase());
+      const half = more.length > 3 ? Math.ceil(more.length / 2) : more.length;
+      const rows = [more.slice(0, half), more.slice(half)].filter((r) => r.length).map((r) => r.join('  ·  '));
+      const H = 0.7 + rows.length * 0.36;
+      const sign = T.signCanvas(2048, Math.round((2048 * H) / 5.6), '#1546b8', '#ffd21f', (g, w) => {
+        T.fitText(g, stock.toUpperCase(), w - 80, 208); g.fillText(stock.toUpperCase(), w / 2, 140);
+        g.fillStyle = '#ffffff';
+        rows.forEach((r, i) => { T.fitText(g, r, w - 120, 112); g.fillText(r, w / 2, 304 + i * 130); });
+      });
+      this.plane(5.6, H, this.tex(sign), cx, Math.min(2.62, 3.24 - H / 2), room.z0 + 0.03);
     }
     this.plane(2.9, 0.36, word('MEINE MERKLISTE', '#1546b8', '#ffd21f'), room.x0 + 0.02, 2.6, 1.5, Math.PI / 2);
     // Abteilungsnamen an der Decke, wenn es beide gibt

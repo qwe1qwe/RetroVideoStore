@@ -252,20 +252,22 @@ export class Extras {
     const g = (this.archive = new THREE.Group()), r = a.room, cx = (r.x0 + r.x1) / 2, nf = new Intl.NumberFormat('de');
     this.world.add(g);
     const b = this.shell(r, 3.2, { floor: '#5b4632', ceiling: '#d9d2c3', wall: '#27405f' });
+    const color = (d) => (d === 'show' ? '#b3182d' : d === 'movie' ? '#0f3fa8' : DEPT[d].bg);
     for (const o of a.gondolas) {
-      const c = o.dept === 'show' ? '#b3182d' : '#0f3fa8';
+      const c = color(o.dept);
       b.box(o.x - 0.42, 0, o.z, o.x + 0.42, 1.79, o.z + 0.035, c);
       b.box(o.x - 0.42, 0, o.z - o.len - 0.035, o.x + 0.42, 1.79, o.z - o.len, c);
     }
-    for (const o of a.gondolas) this.sign(o.dept === 'show' ? 'SERIEN' : 'FILME', 0.72, 0.26, o.dept === 'show' ? '#b3182d' : '#0f3fa8', '#ffd21f', o.x, 1.5, o.z + 0.037, 0, g);
+    for (const o of a.gondolas) this.sign(o.dept === 'show' ? 'SERIEN' : o.dept === 'movie' ? 'FILME' : DEPT[o.dept].name.toUpperCase(), 0.72, 0.26, color(o.dept), o.dept.startsWith('lib:') ? '#ffffff' : '#ffd21f', o.x, 1.5, o.z + 0.037, 0, g);
     // Deckenlampen
     for (let z = r.z1 - 2; z > r.z0 + 0.5; z -= 2.6) for (let x = cx % 1.0 + r.x0 + 1.4; x < r.x1 - 1; x += 2.9) b.box(x - 0.6, 3.15, z - 0.15, x + 0.6, 3.19, z + 0.15, '#fffaf0');
     this.add(b.build(), basic({ vertexColors: true }), 0, 0, 0, 0, g);
     // Bilanz gross an der Rueckwand
     const s = a.stats, pct = (n, all) => (all ? Math.round((n / all) * 100) : 0);
-    const [c, x] = canvas(1536, 768);
-    x.fillStyle = '#12233a'; x.fillRect(0, 0, 1536, 768);
-    x.strokeStyle = '#ffd21f'; x.lineWidth = 10; x.strokeRect(16, 16, 1504, 736);
+    const rows = Math.ceil(s.libs.length / 2), H = 768 + (rows ? rows * 84 + 10 : 0);
+    const [c, x] = canvas(1536, H);
+    x.fillStyle = '#12233a'; x.fillRect(0, 0, 1536, H);
+    x.strokeStyle = '#ffd21f'; x.lineWidth = 10; x.strokeRect(16, 16, 1504, H - 32);
     x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = '#ffd21f';
     x.font = `800 italic 110px ${FONT}`; x.fillText('MEINE SAMMLUNG', 768, 110);
     const col = (px, n, label, sub, share) => {
@@ -280,9 +282,18 @@ export class Extras {
     col(768, s.shows, s.shows === 1 ? 'Serie' : 'Serien', `${pct(s.shows, s.allShows)} % von ${nf.format(s.allShows)}`, pct(s.shows, s.allShows));
     col(1246, s.hours, 'Stunden', s.hours < 36 ? 'am Stück geschaut' : `rund ${nf.format(Math.round(s.hours / 24))} Tage am Stück`);
     x.fillStyle = '#ffffff'; x.font = `600 50px ${FONT}`;
-    x.fillText(s.movies + s.shows + s.started ? `${nf.format(s.episodes)} Folgen gesehen${s.started ? `, ${nf.format(s.started)} ${s.started === 1 ? 'Serie' : 'Serien'} angefangen` : ''}` : 'Hier füllt sich dein Regal, sobald du etwas gesehen hast', 768, 640, 1440);
-    const t = toTexture(c);
-    this.add(new THREE.PlaneGeometry(2.6, 1.3), basic({ map: t }), cx, 2.45, r.z0 + 0.03, 0, g);
+    x.fillText(s.any ? `${nf.format(s.episodes)} Folgen gesehen${s.started ? `, ${nf.format(s.started)} ${s.started === 1 ? 'Serie' : 'Serien'} angefangen` : ''}` : 'Hier füllt sich dein Regal, sobald du etwas gesehen hast', 768, 640, 1440);
+    // Weitere Bibliotheken: Name, gesehen von gesamt, Balken
+    s.libs.forEach((l, i) => {
+      const px = s.libs.length === 1 ? 438 : 90 + (i % 2) * 718, y = 728 + Math.floor(i / 2) * 84, W = 640, info = `${nf.format(l.seen)} von ${nf.format(l.all)}`;
+      x.textAlign = 'right'; x.fillStyle = '#b9c9e2'; x.font = `600 42px ${FONT}`; x.fillText(info, px + W, y);
+      const room = W - x.measureText(info).width - 30;
+      x.textAlign = 'left'; x.fillStyle = '#ffffff'; fitText(x, l.title, room, 50); x.fillText(l.title, px, y);
+      x.fillStyle = '#2d4668'; x.fillRect(px, y + 30, W, 12);
+      x.fillStyle = '#ffd21f'; x.fillRect(px, y + 30, W * (l.all ? l.seen / l.all : 0), 12);
+    });
+    const t = toTexture(c), h = (2.6 * H) / 1536;
+    this.add(new THREE.PlaneGeometry(2.6, h), basic({ map: t }), cx, 3.1 - h / 2, r.z0 + 0.03, 0, g);
     this.doorway({ ...a.exit, parent: g }, 'AUSGANG', { title: 'Ausgang', sub: 'zurück in den Laden' }, a.back);
   }
 
