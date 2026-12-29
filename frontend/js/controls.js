@@ -1,6 +1,8 @@
 // Ego-Steuerung: Maus/Tastatur mit Pointer Lock, sonst Ziehen und Touch-Joystick.
 const KEYS = { KeyW: 'f', ArrowUp: 'f', KeyS: 'b', ArrowDown: 'b', KeyA: 'l', ArrowLeft: 'l', KeyD: 'r', ArrowRight: 'r' };
 const RADIUS = 0.28;
+const EYE = 1.66;
+const EYE_LOW = 0.92;
 
 export class Controls {
   constructor(dom, { onPick, onLockChange }) {
@@ -8,6 +10,8 @@ export class Controls {
     this.x = 0; this.z = 0; this.yaw = 0; this.pitch = 0;
     this.vx = 0; this.vz = 0; this.walked = 0;
     this.enabled = false;
+    this.eye = EYE; this.lift = 0; this.vy = 0;
+    this.duck = false; this.duckAt = 0; this.ctrl = false;
     this.keys = {};
     this.stick = { x: 0, y: 0 };
     this.colliders = [];
@@ -17,15 +21,32 @@ export class Controls {
     this.onPick = onPick;
 
     addEventListener('keydown', (e) => {
-      if (e.target.closest?.('input,textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.target.closest?.('input,textarea') || e.metaKey || e.altKey) return;
+      if (e.key === 'Control' || (e.code === 'KeyC' && !e.ctrlKey)) {
+        // Halten duckt solange gedrueckt, kurzes Antippen bleibt geduckt
+        if (this.enabled && !e.repeat) { this.duck = !this.duck; this.duckAt = this.duck ? performance.now() : 0; }
+        this.ctrl = e.key === 'Control';
+        return;
+      }
+      if (e.code === 'Space' && this.enabled) {
+        e.preventDefault();
+        if (!e.repeat && this.lift === 0) { this.vy = 3.4; this.duck = false; }
+        return;
+      }
       if (KEYS[e.code]) { this.keys[KEYS[e.code]] = true; if (this.enabled) e.preventDefault(); }
       if (e.key === 'Shift') this.keys.run = true;
     });
     addEventListener('keyup', (e) => {
       if (KEYS[e.code]) this.keys[KEYS[e.code]] = false;
       if (e.key === 'Shift') this.keys.run = false;
+      if (e.key === 'Control' || e.code === 'KeyC') {
+        this.ctrl = false;
+        if (this.duck && this.duckAt && performance.now() - this.duckAt > 300) this.duck = false;
+      }
     });
-    addEventListener('blur', () => { this.keys = {}; });
+    addEventListener('blur', () => { this.keys = {}; this.ctrl = false; });
+    // Strg+W laesst sich nicht abfangen: vor dem Schliessen wenigstens nachfragen
+    addEventListener('beforeunload', (e) => { if (this.enabled && this.ctrl) e.preventDefault(); });
 
     document.addEventListener('pointerlockchange', () => onLockChange(this.locked));
     addEventListener('mousemove', (e) => {
@@ -103,7 +124,7 @@ export class Controls {
       const l = Math.hypot(mx, mz);
       if (l > 1) { mx /= l; mz /= l; }
     }
-    const speed = this.keys.run ? 6.5 : 3.1;
+    const speed = this.duck ? 1.5 : this.keys.run ? 6.5 : 3.1;
     const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
     const tx = (mx * c + mz * s) * speed, tz = (-mx * s + mz * c) * speed;
     const k = 1 - Math.exp(-dt * 11);
@@ -112,6 +133,12 @@ export class Controls {
     const nx = this.x + this.vx * dt, nz = this.z + this.vz * dt;
     if (!this.blocked(nx, this.z)) this.x = nx; else this.vx = 0; // an Regalen entlanggleiten
     if (!this.blocked(this.x, nz)) this.z = nz; else this.vz = 0;
-    this.walked += Math.hypot(this.vx, this.vz) * dt;
+    if (this.lift === 0) this.walked += Math.hypot(this.vx, this.vz) * dt;
+    this.eye += ((this.duck ? EYE_LOW : EYE) - this.eye) * k;
+    if (this.vy || this.lift) {
+      this.vy -= 9.8 * dt;
+      this.lift += this.vy * dt;
+      if (this.lift <= 0) { this.lift = 0; this.vy = 0; }
+    }
   }
 }

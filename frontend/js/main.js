@@ -32,7 +32,7 @@ function makeStore() {
     store = new Store($('#view'), {
       onHover: showLabel,
       onTake: showDetail,
-      onLockChange: (locked) => { document.body.classList.toggle('locked', locked); updateResume(); },
+      onLockChange: (locked) => { document.body.classList.toggle('locked', locked); if (locked) document.activeElement?.blur(); updateResume(); },
     });
   } catch (_) {
     $('#login-text').textContent = 'Der Laden braucht WebGL. Bitte die Hardwarebeschleunigung im Browser aktivieren oder einen anderen Browser nehmen.';
@@ -340,7 +340,8 @@ async function enter() {
 $('#plex-login-btn').onclick = startLogin;
 $('#resume').onclick = resume;
 $('#logout').onclick = async () => { await api('/api/logout', { method: 'POST' }).catch(() => {}); location.reload(); };
-$('#go-watchlist').onclick = () => goToBay(store.plan.wlBays[Math.min(1, store.plan.wlBays.length - 1)]);
+const goToWatchlist = () => { closeDetail(true); goToBay(store.plan.wlBays[Math.min(1, store.plan.wlBays.length - 1)]); };
+$('#go-watchlist').onclick = goToWatchlist;
 document.querySelectorAll('[data-panel]').forEach((b) => { b.onclick = () => openPanel(b.dataset.panel); });
 document.querySelectorAll('.close').forEach((b) => { b.onclick = () => closePanel(true); });
 $('#panel').addEventListener('click', (e) => { if (e.target.id === 'panel') closePanel(true); });
@@ -363,12 +364,17 @@ addEventListener('pointermove', (e) => {
 addEventListener('pointerup', () => { turn = null; });
 
 addEventListener('keydown', (e) => {
-  if (!S.inside || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!S.inside || e.metaKey || e.altKey) return;
+  if (e.ctrlKey) { // geduckt soll Greifen trotzdem gehen
+    if (e.code !== 'KeyE' || !store.controls.enabled) return;
+    e.preventDefault();
+  }
   if (e.key === 'Escape') { if (S.panel) closePanel(false); else closeDetail(false); return; }
   if (e.target.closest?.('input')) return;
   const k = e.key.toLowerCase();
   if (k === 'f' || k === '/') { e.preventDefault(); openPanel('search'); }
   else if (k === 'l') S.panel ? closePanel(true) : openPanel('plan');
+  else if (k === 'm' && !e.repeat) goToWatchlist();
   else if (k === 'e' && !e.repeat) S.item ? closeDetail(true) : !S.panel && store.pick(null);
   else if (k === 'r' && S.item) store.flip();
 });

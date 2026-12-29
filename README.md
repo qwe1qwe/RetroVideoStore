@@ -23,7 +23,9 @@ deiner Bibliothek steht wirklich im Laden, der Raum wächst mit der Sammlung.
 | `W` `A` `S` `D` / Pfeile, Maus | laufen, umsehen (`Shift` = schneller) |
 | Klick oder `E` | Hülle nehmen / zurückstellen |
 | `R` oder ziehen | Hülle umdrehen |
-| `F` / `L` | Suche / Ladenplan |
+| `Strg` oder `C` | ducken (halten oder antippen) |
+| `Leertaste` | springen |
+| `F` / `L` / `M` | Suche / Ladenplan / Merkliste |
 | `Esc` | Maus freigeben |
 
 Auf dem Handy: Joystick links unten, ziehen zum Umsehen, tippen zum Nehmen.

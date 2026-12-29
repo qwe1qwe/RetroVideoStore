@@ -557,7 +557,7 @@ export class Store {
 
   // ---------------- Bewegung ----------------
   moveTo({ x, z, yaw, pitch = 0 }) {
-    Object.assign(this.controls, { x, z, yaw, pitch, vx: 0, vz: 0 });
+    Object.assign(this.controls, { x, z, yaw, pitch, vx: 0, vz: 0, vy: 0, lift: 0, eye: EYE, duck: false });
   }
   // Vor ein Regal stellen, Blick auf eine bestimmte Huelle
   spotFor(bay, i = null) {
@@ -602,7 +602,7 @@ export class Store {
     } else {
       c.update(dt);
       const bob = calm ? 0 : Math.sin(c.walked * 4.6) * 0.014;
-      this.camera.position.set(c.x, EYE + bob, c.z);
+      this.camera.position.set(c.x, c.eye + c.lift + bob, c.z);
       this.camera.rotation.set(c.pitch, c.yaw, 0);
     }
     this.camera.updateMatrixWorld();
