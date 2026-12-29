@@ -3,60 +3,47 @@
 // riesige Bibliothek bei konstantem Speicherbedarf.
 import * as THREE from 'three';
 import { COLS, ROWS, PER_BAY, COVER_W, COVER_H, COVER_T, slot } from './layout.js';
-import { FONT, canvas, genericCovers, toTexture, wrap } from './textures.js';
+import { genericCovers, toTexture } from './textures.js';
+import { CW, CH, hashColor, coverUrl, drawFallback, sticker } from './cover-paint.js';
 
-const CW = 144, CH = 216;
-const avg = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+export { hashColor, coverUrl, drawFallback, sticker };
 
-export function hashColor(item, s = 45, l = 42) {
-  let h = 0;
-  for (const ch of item.title || '') h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return `hsl(${h % 360},${s}%,${l}%)`;
+// Alle Bilder entstehen im Worker, hier wird nur noch hochgeladen
+const jobs = new Map();
+let worker = null, nextId = 0;
+function ask(msg, done) {
+  if (!worker) {
+    worker = new Worker('/js/cover-worker.js', { type: 'module' });
+    worker.onmessage = ({ data }) => { const f = jobs.get(data.id); jobs.delete(data.id); f?.(data); };
+  }
+  const id = ++nextId;
+  jobs.set(id, done);
+  worker.postMessage({ ...msg, id });
+  return id;
 }
-export function coverUrl(item, w, h) {
-  if (!item.thumb) return null;
-  return `/api/image?path=${encodeURIComponent(item.thumb)}&w=${w}&h=${h}${item.discover ? '&src=discover' : ''}`;
-}
-// Ersatz-Cover fuer Titel ohne Bild (oder bis es geladen ist)
-export function drawFallback(g, item, x, y, w, h) {
-  const grd = g.createLinearGradient(x, y, x, y + h);
-  grd.addColorStop(0, hashColor(item, 48, 38));
-  grd.addColorStop(1, hashColor(item, 55, 17));
-  g.fillStyle = grd;
-  g.fillRect(x, y, w, h);
-  g.fillStyle = '#fff';
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  g.font = `600 ${Math.round(w * 0.135)}px ${FONT}`;
-  const lines = wrap(g, item.title || '', w * 0.84, 5);
-  lines.forEach((t, i) => g.fillText(t, x + w / 2, y + h * 0.45 + (i - (lines.length - 1) / 2) * w * 0.16, w * 0.9));
-}
-export function sticker(g, x, y, r, bg, fg, text) {
-  g.fillStyle = bg;
-  g.beginPath();
-  g.arc(x, y, r, 0, 7);
-  g.fill();
-  g.strokeStyle = 'rgba(0,0,0,.35)';
-  g.lineWidth = 1;
-  g.stroke();
-  g.fillStyle = fg;
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  g.font = `600 ${r * 1.5}px ${FONT}, sans-serif`;
-  g.fillText(text, x, y + 1);
+function bitmapTexture(bmp, aniso) {
+  const t = new THREE.Texture(bmp);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.flipY = false; // ImageBitmaps lassen sich nicht beim Hochladen spiegeln
+  t.anisotropy = aniso;
+  t.needsUpdate = true;
+  return t;
 }
 
 export class Covers {
-  constructor(scene, { onWatchlist, maxBays, maxAniso }) {
+  constructor(scene, renderer, { onWatchlist, maxBays, maxAniso }) {
     this.scene = scene;
+    this.renderer = renderer;
     this.onWatchlist = onWatchlist;
     this.maxBays = maxBays;
     this.aniso = maxAniso;
     this.generic = toTexture(genericCovers(COLS, ROWS), { aniso: maxAniso });
+    this.generic.flipY = false;
     this.farMat = new THREE.MeshBasicMaterial({ map: this.generic, vertexColors: true });
     this.bays = [];
     this.active = 0;
     this.queue = [];
+    this.ready = []; // fertige Bilder, warten auf das Hochladen
     this.nextScan = 0;
   }
   setBays(bays) {
@@ -101,7 +88,7 @@ export class Covers {
       bay.matrices.push(m);
       this.cases.setMatrixAt(bay.caseBase + i, m);
       const cx = i % COLS, cy = Math.floor(i / COLS);
-      const u0 = cx / COLS, u1 = (cx + 1) / COLS, v1 = 1 - cy / ROWS, v0 = 1 - (cy + 1) / ROWS;
+      const u0 = cx / COLS, u1 = (cx + 1) / COLS, v1 = cy / ROWS, v0 = (cy + 1) / ROWS;
       uv.set([u0, v0, u1, v0, u1, v1, u0, v1], i * 8);
       this.writeQuad(pos, i, m, v);
       // Schatten vom Brett darueber, untere Reihen etwas dunkler
@@ -148,102 +135,97 @@ export class Covers {
     this.writeQuad(a.array, i, m);
     a.needsUpdate = true;
   }
+  info(it) { return { title: it.title, watched: it.watched, star: this.onWatchlist(it) }; }
   load(bay) {
-    const [c, g] = canvas(COLS * CW, ROWS * CH);
-    bay.ctx = g;
-    bay.tex = toTexture(c, { aniso: this.aniso });
-    bay.images = [];
-    bay.abort = new AbortController();
-    bay.items.forEach((it, i) => {
-      this.drawCell(bay, i);
-      if (it.thumb) this.queue.push({ bay, i });
+    const run = (bay.run = {});
+    bay.loading = true;
+    bay.jobs = new Set();
+    ask({ t: 'base', cols: COLS, rows: ROWS, items: bay.items.map((i) => this.info(i)) }, ({ bmp }) => {
+      if (bay.run !== run) { bmp?.close(); return; }
+      this.ready.push({ bay, run, base: bmp });
     });
-    bay.mesh.material = new THREE.MeshBasicMaterial({ map: bay.tex, vertexColors: true });
-    this.tint(bay);
+  }
+  request(bay, i) {
+    const it = bay.items[i], url = coverUrl(it, CW * 2, CH * 2), run = bay.run;
+    if (!url) return;
+    this.active++;
+    const id = ask({ t: 'cell', url, item: this.info(it) }, ({ bmp, avg }) => {
+      this.active--;
+      bay.jobs?.delete(id);
+      if (!bmp) return;
+      if (bay.run !== run) { bmp.close(); return; }
+      it.avg = avg;
+      this.ready.push({ bay, run, i, bmp });
+    });
+    bay.jobs.add(id);
   }
   release(bay) {
+    if (!bay.run) return;
+    bay.run = null;
+    bay.loading = false;
+    bay.jobs.forEach((id) => worker.postMessage({ t: 'abort', id }));
+    bay.jobs = null;
     if (!bay.tex) return;
-    bay.abort.abort();
-    bay.images.forEach((b) => b?.close?.());
-    bay.images = null;
     bay.tex.dispose();
-    bay.ctx.canvas.width = 0; // Speicher sofort freigeben (wichtig auf iOS)
-    bay.tex = bay.ctx = null;
-    bay.dirty = false;
+    bay.tex.image.close?.();
+    bay.tex = null;
     if (bay.mesh) { bay.mesh.material.dispose(); bay.mesh.material = this.farMat; this.tint(bay); }
   }
-  drawCell(bay, i) {
-    const g = bay.ctx, it = bay.items[i];
-    const x = (i % COLS) * CW, y = Math.floor(i / COLS) * CH;
-    const img = bay.images[i];
-    g.save();
-    g.beginPath();
-    g.rect(x, y, CW, CH);
-    g.clip();
-    if (img) g.drawImage(img, x, y, CW, CH);
-    else drawFallback(g, it, x, y, CW, CH);
-    if (it.watched) {
-      g.globalCompositeOperation = 'saturation';
-      g.fillStyle = 'rgba(128,128,128,.75)';
-      g.fillRect(x, y, CW, CH);
-      g.globalCompositeOperation = 'source-over';
-      g.fillStyle = 'rgba(20,24,34,.28)';
-      g.fillRect(x, y, CW, CH);
-      sticker(g, x + CW - 19, y + 19, 14, '#1d9a55', '#fff', '✓');
-    }
-    if (this.onWatchlist(it)) sticker(g, x + 19, y + 19, 14, '#ffd21f', '#0b2a75', '★');
-    g.restore();
-    bay.dirty = true;
-  }
   refresh(guid) {
-    for (const b of this.bays) if (b.tex) b.items.forEach((it, i) => { if (it.plexGuid === guid) this.drawCell(b, i); });
+    for (const b of this.bays) if (b.tex) b.items.forEach((it, i) => { if (it.plexGuid === guid) this.request(b, i); });
   }
-  async fetchOne({ bay, i }) {
-    const it = bay.items[i], signal = bay.abort.signal;
-    this.active++;
-    try {
-      const res = await fetch(coverUrl(it, CW * 2, CH * 2), { signal });
-      if (!res.ok) return;
-      const bmp = await createImageBitmap(await res.blob(), { resizeWidth: CW, resizeHeight: CH, resizeQuality: 'high' });
-      if (signal.aborted) { bmp.close(); return; }
-      bay.images[i] = bmp;
-      if (!it.avg) {
-        avg.drawImage(bmp, 0, 0, 1, 1);
-        const d = avg.getImageData(0, 0, 1, 1).data;
-        it.avg = `rgb(${d[0]},${d[1]},${d[2]})`;
+  // Pro Bild nur wenige Millisekunden hochladen; der Rest kommt in den naechsten Bildern
+  upload() {
+    const start = performance.now(), at = new THREE.Vector2();
+    let last = null;
+    for (let n = 0; n < 5 && this.ready.length; n++) {
+      const r = this.ready.shift();
+      if (r.bay.run !== r.run) { (r.base || r.bmp).close(); n--; continue; }
+      if (r.base) {
+        const { bay } = r;
+        bay.tex = bitmapTexture(r.base, this.aniso);
+        this.renderer.initTexture(bay.tex);
+        bay.mesh.material = new THREE.MeshBasicMaterial({ map: bay.tex, vertexColors: true });
+        this.tint(bay);
+        bay.items.forEach((it, i) => { if (it.thumb) this.queue.push({ bay, run: r.run, i }); });
+        break; // ganzer Atlas: genug fuer dieses Bild
       }
-      this.drawCell(bay, i);
-    } catch (_) {
-      /* abgebrochen oder nicht ladbar: Ersatz-Cover bleibt stehen */
-    } finally {
-      this.active--;
+      const src = bitmapTexture(r.bmp, 1), tex = r.bay.tex;
+      // Verkleinerte Stufen erst beim letzten Cover desselben Regals neu berechnen
+      const more = n < 4 && this.ready[0]?.bay === r.bay && !this.ready[0].base && performance.now() - start < 2;
+      tex.generateMipmaps = !more;
+      this.renderer.copyTextureToTexture(src, tex, null, at.set((r.i % COLS) * CW, Math.floor(r.i / COLS) * CH));
+      tex.generateMipmaps = true;
+      src.dispose();
+      r.bmp.close();
+      last = tex;
+      if (!more && performance.now() - start > 2) break;
     }
+    return last;
   }
   update(now, cam, yaw) {
+    this.upload();
     if (now > this.nextScan) {
       this.nextScan = now + 250;
       const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
       for (const b of this.bays) {
         const dx = b.x - cam.x, dz = b.z - cam.z, d = Math.hypot(dx, dz);
         const facing = -(dx * Math.sin(b.rot) + dz * Math.cos(b.rot)) > 0;
-        const ahead = d < 0.1 ? 1 : (dx * fx + dz * fz) / d;
-        b.score = d * (ahead > 0.2 ? 1 : 1.5) + (facing ? 0 : 9);
+        // Welche Regale geladen sind, haengt nur vom Standort ab: Umdrehen laedt nichts neu.
+        b.score = d + (facing ? 0 : 9);
+        // Die Blickrichtung bestimmt nur, was zuerst kommt.
+        b.prio = b.score + (d > 1 && (dx * fx + dz * fz) / d < 0.3 ? 6 : 0);
       }
       const near = this.bays.filter((b) => b.mesh).sort((a, b) => a.score - b.score);
-      near.slice(this.maxBays + 6).forEach((b) => this.release(b)); // etwas Reserve gegen Flattern
-      let fresh = 0;
-      for (const b of near.slice(0, this.maxBays)) {
-        if (b.tex) continue;
-        if (++fresh > 4) break; // hoechstens vier neue Atlanten je Durchlauf
-        this.load(b);
-      }
-      this.queue = this.queue.filter((q) => q.bay.tex && !q.bay.images[q.i]);
-      this.queue.sort((a, b) => a.bay.score - b.bay.score);
-      let uploads = 0;
-      for (const b of near) {
-        if (b.dirty && b.tex && uploads < 5) { b.tex.needsUpdate = true; b.dirty = false; uploads++; }
-      }
+      near.slice(this.maxBays + 8).forEach((b) => this.release(b)); // etwas Reserve gegen Flattern
+      const open = near.slice(0, this.maxBays).filter((b) => !b.run).sort((a, b) => a.prio - b.prio);
+      open.slice(0, 5).forEach((b) => this.load(b));
+      this.queue = this.queue.filter((q) => q.bay.run === q.run);
+      this.queue.sort((a, b) => a.bay.prio - b.bay.prio);
     }
-    while (this.active < 10 && this.queue.length) this.fetchOne(this.queue.shift());
+    while (this.active < 6 && this.ready.length < 24 && this.queue.length) {
+      const q = this.queue.shift();
+      if (q.bay.run === q.run) this.request(q.bay, q.i);
+    }
   }
 }

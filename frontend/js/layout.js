@@ -72,9 +72,11 @@ export function planStore(items, watchlist) {
 
   const nBays = depts.reduce((n, d) => n + d.bays.length, 0);
   const wlFrames = Math.max(3, Math.ceil((watchlist.length + 1) / PER_BAY));
+  // Der Grundriss haengt nur von der Bibliothek ab, nicht von der eigenen Merkliste:
+  // sonst stuenden Mitspieler in unterschiedlich grossen Laeden.
   // Seitenlaenge so waehlen, dass der Raum ungefaehr quadratisch wird
   let side = Math.round(Math.sqrt((nBays * (AISLE + BAY_D * 2)) / 2));
-  side = Math.max(5, Math.min(18, side), Math.min(22, wlFrames - 2));
+  side = Math.max(5, Math.min(18, side));
 
   const bays = [];
   const gondolas = [];
@@ -128,8 +130,10 @@ export function planStore(items, watchlist) {
   // Westwand: Merkliste. Ein paar Regale Reserve, damit Neues Platz hat.
   const wlMax = Math.floor(3 - room.z0 - 1);
   const wlBays = [];
-  for (let i = 0; i < Math.min(wlFrames, wlMax); i++) {
-    const b = { items: [], title: 'Meine Merkliste', dept: 'watchlist', range: '', x: x0, z: 3 - i - 0.5, rot: Math.PI / 2, feature: true };
+  for (let i = 0; i < Math.min(wlFrames, wlMax * 2 - 3); i++) {
+    // Linke Wand von vorn nach hinten, lange Listen gehen rechts weiter
+    const right = i >= wlMax;
+    const b = { items: [], title: 'Meine Merkliste', dept: 'watchlist', range: '', x: right ? x1 : x0, z: right ? 3 - wlMax + (i - wlMax) + 0.5 : 3 - i - 0.5, rot: right ? -Math.PI / 2 : Math.PI / 2, feature: true };
     bays.push(b);
     wlBays.push(b);
   }
@@ -156,7 +160,7 @@ export function planStore(items, watchlist) {
   const colliders = gondolas.map((g) => [g.x - BAY_D, g.x + BAY_D, -g.len - 0.03, 0.03]);
   colliders.push([counter.x - counter.w / 2, counter.x + counter.w / 2, counter.z - counter.d / 2, counter.z + counter.d / 2]);
   colliders.push([x0 + 3.0, x0 + 3.9, LOBBY - 2.9, LOBBY - 2.0]); // Grabbelkiste
-  colliders.push([x0, x0 + BAY_D, 3 - wlBays.length, 3]);
+  for (const b of wlBays) colliders.push(b.x === x0 ? [x0, x0 + BAY_D, b.z - 0.5, b.z + 0.5] : [x1 - BAY_D, x1, b.z - 0.5, b.z + 0.5]);
   if (items.length) colliders.push([mid - wallN - 0.6, mid + wallN + 0.6, room.z0, room.z0 + BAY_D]);
 
   const spawnAisle = aisles.length ? aisles.reduce((a, b) => (Math.abs(b.x - mid) < Math.abs(a.x - mid) ? b : a)).x : mid;

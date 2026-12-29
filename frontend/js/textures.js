@@ -1,7 +1,8 @@
 // Alle Oberflaechen und Schilder werden gezeichnet, es gibt keine Bilddateien.
 import * as THREE from 'three';
 
-export const FONT = '"Barlow Condensed", "Arial Narrow", sans-serif';
+import { FONT, wrap } from './cover-paint.js';
+export { FONT, wrap };
 
 export function canvas(w, h) {
   const c = document.createElement('canvas');
@@ -31,22 +32,6 @@ export function fitText(g, text, maxW, size, weight = '800 italic') {
     size -= 2;
   } while (g.measureText(text).width > maxW && size > 10);
 }
-export function wrap(g, text, maxW, maxLines) {
-  const lines = [];
-  let line = '';
-  for (const word of String(text).split(/\s+/)) {
-    const next = line ? line + ' ' + word : word;
-    if (g.measureText(next).width > maxW && line) {
-      lines.push(line);
-      line = word;
-      if (lines.length === maxLines) break;
-    } else line = next;
-  }
-  if (lines.length < maxLines) lines.push(line);
-  else lines[maxLines - 1] = lines[maxLines - 1].replace(/.{0,2}$/, ' …');
-  return lines;
-}
-
 // Teppich mit dem typischen Konfetti-Muster
 export function carpet() {
   const [c, g] = canvas(1024, 1024);
@@ -161,33 +146,4 @@ export function logo(g, x, y, size, a = '#ffffff', b = '#ffd21f') {
   g.fillStyle = b;
   g.fillText('VIDEO', px, y);
   g.restore();
-}
-
-// Strasse am Abend hinter der Schaufensterscheibe
-export function street() {
-  const [c, g] = canvas(2048, 512);
-  const r = rng(5);
-  const sky = g.createLinearGradient(0, 0, 0, 360);
-  sky.addColorStop(0, '#1d2350'); sky.addColorStop(0.6, '#6a4a7c'); sky.addColorStop(1, '#e58a5a');
-  g.fillStyle = sky;
-  g.fillRect(0, 0, 2048, 512);
-  for (let x = 0; x < 2048;) {
-    const w = 90 + r() * 170, h = 110 + r() * 170;
-    g.fillStyle = `hsl(${235 + r() * 25},28%,${11 + r() * 7}%)`;
-    g.fillRect(x, 380 - h, w, h);
-    for (let wy = 395 - h; wy < 350; wy += 26) for (let wx = x + 12; wx < x + w - 16; wx += 24) {
-      if (r() > 0.62) { g.fillStyle = r() > 0.3 ? '#ffd98a' : '#9fc4ff'; g.fillRect(wx, wy, 11, 14); }
-    }
-    x += w + 4;
-  }
-  g.fillStyle = '#191a26';
-  g.fillRect(0, 380, 2048, 132);
-  for (let i = 0; i < 9; i++) {
-    const x = 120 + i * 230;
-    const gl = g.createRadialGradient(x, 210, 0, x, 210, 70);
-    gl.addColorStop(0, 'rgba(255,225,160,.95)'); gl.addColorStop(1, 'rgba(255,200,120,0)');
-    g.fillStyle = gl; g.fillRect(x - 70, 140, 140, 140);
-    g.fillStyle = '#0c0d15'; g.fillRect(x - 3, 215, 6, 180);
-  }
-  return c;
 }

@@ -2,10 +2,14 @@ import { Store } from './store.js';
 import { canLockKeys } from './controls.js';
 import { DEPT, BAY_D } from './layout.js';
 import { coverUrl } from './covers.js';
+import { Net } from './net.js';
+import { Sound } from './sound.js';
 
 const $ = (s) => document.querySelector(s);
 const S = { items: [], byGuid: new Map(), watch: [], guids: new Set(), item: null, panel: null, seen: false };
 let store;
+let net;
+const sound = new Sound();
 
 async function api(path, opts) {
   const res = await fetch(path, { credentials: 'same-origin', ...opts });
@@ -32,13 +36,20 @@ function makeStore() {
   try {
     store = new Store($('#view'), {
       onHover: showLabel,
-      onTake: showDetail,
+      onTake: (item) => { sound.take(); showDetail(item); },
+      onBoard: () => openPanel('wishes'),
+      onFrame: (c) => {
+        if (!S.inside) return;
+        sound.walk(c.walked, c.z < 2.4);
+        net.position(performance.now(), c, S.item?.ratingKey);
+      },
       onLockChange: (locked) => { document.body.classList.toggle('locked', locked); if (locked) document.activeElement?.blur(); updateResume(); },
     });
   } catch (_) {
     $('#login-text').textContent = 'Der Laden braucht WebGL. Bitte die Hardwarebeschleunigung im Browser aktivieren oder einen anderen Browser nehmen.';
     return false;
   }
+  store.sound = sound;
   if (store.controls.touch) document.body.classList.add('touch');
   store.controls.bindStick($('#stick'), $('#stick i'));
   return true;
@@ -65,7 +76,7 @@ function showLabel(item) {
   labelled = item;
   const l = $('#label');
   l.hidden = !item;
-  if (item) l.replaceChildren(item.title || '', node('small', { textContent: [item.year, (item.genres || [])[0], item.watched && 'gesehen'].filter(Boolean).join('  ·  ') }));
+  if (item) l.replaceChildren(item.title || '', node('small', { textContent: item.sub || [item.year, (item.genres || [])[0], item.watched && 'gesehen'].filter(Boolean).join('  ·  ') }));
 }
 async function travel(spot) {
   $('#fade').classList.add('on');
@@ -85,6 +96,7 @@ async function showDetail(item) {
   $('#d-people').textContent = '';
   fill(item);
   const shelf = store.find(item);
+  $('#d-show').hidden = !shelf || !net.peers.size;
   $('#d-shelf').hidden = !shelf || !store.held?.loose;
   if (item.discover || !item.ratingKey) return;
   try {
@@ -136,6 +148,7 @@ function closeDetail(relock) {
   S.item = null;
   $('#detail').hidden = true;
   store.putBack();
+  sound.put();
   store.controls.enabled = true;
   if (relock) store.controls.lock();
   updateResume();
@@ -172,7 +185,11 @@ function openPanel(name) {
   $('#p-search').hidden = name !== 'search';
   $('#p-plan').hidden = name !== 'plan';
   updateResume();
-  if (name === 'search') { $('#q').focus(); $('#q').select(); runSearch(); }
+  $('#p-people').hidden = name !== 'people';
+  $('#p-wishes').hidden = name !== 'wishes';
+  if (name === 'people') drawPeople();
+  else if (name === 'wishes') { $('#wish-q').value = ''; searchWish(); drawWishes(); if (!store.controls.touch) $('#wish-q').focus(); }
+  else if (name === 'search') { $('#q').focus(); $('#q').select(); runSearch(); }
   else drawPlan();
 }
 function closePanel(relock) {
@@ -334,6 +351,9 @@ async function enter() {
     return;
   }
   store.tour = false;
+  S.byKey = new Map(S.items.map((i) => [i.ratingKey, i]));
+  startNet();
+  loadWishes();
   S.inside = true;
   store.controls.enabled = true;
   $('#login').hidden = true;
@@ -341,7 +361,147 @@ async function enter() {
   updateResume();
 }
 
+// ---------------- Zusammen im Laden ----------------
+let follow = null; // letzter Fingerzeig, G springt hin
+function startNet() {
+  net = new Net({
+    onPos: (p) => store.peer(p, S.byKey.get(p.pos.h)),
+    onJoin: (p) => { sound.bell(); toast(`${p.name} kommt herein`); },
+    onLeave: (p, silent) => { store.peerGone(p); if (!silent) toast(`${p.name} ist gegangen`); if (S.panel === 'people') drawPeople(); },
+    onWave: (p) => { store.peerWave(p); sound.ping(); toast(`${p.name} winkt dir zu`); },
+    onPoint: (p, k) => {
+      const item = S.byKey.get(k);
+      if (!item) return; // steht nicht in der eigenen Bibliothek
+      follow = item;
+      store.peerPoint(p, item);
+      sound.ping();
+      showPoint(`${p.name} zeigt auf „${item.title}“`);
+    },
+    onWishes: (m) => {
+      loadWishes();
+      if (m.fresh && m.name) toast(`${m.name} sucht „${m.title}“`);
+    },
+    onCount: (n) => { $('#people-count').textContent = n; if (S.panel === 'people') drawPeople(); },
+  });
+  net.connect();
+}
+let pointT;
+function showPoint(text) {
+  $('#point span').textContent = text;
+  $('#point').hidden = false;
+  clearTimeout(pointT);
+  pointT = setTimeout(() => { $('#point').hidden = true; follow = null; }, 20000);
+}
+function goToPoint() {
+  if (!follow) return;
+  const f = store.find(follow);
+  $('#point').hidden = true;
+  follow = null;
+  if (S.item) closeDetail(true);
+  if (S.panel) closePanel(true);
+  if (f) travel(store.spotFor(f.bay, f.i));
+}
+function wave() {
+  if (!net.peers.size) { toast('Gerade ist niemand anderes im Laden'); return; }
+  net.send({ t: 'wave' });
+  toast('Du winkst');
+}
+function pointAt(item) {
+  if (!item?.ratingKey || !S.byKey.has(item.ratingKey)) { toast('Ziele zuerst auf eine Hülle'); return; }
+  if (!net.peers.size) { toast('Gerade ist niemand anderes im Laden'); return; }
+  net.send({ t: 'point', k: item.ratingKey });
+  store.mark(item);
+  toast(`Du zeigst auf „${item.title}“`);
+}
+function drawPeople() {
+  const list = [...net.peers.values()];
+  $('#people').replaceChildren(...(list.length ? list.map((p) => {
+    const item = S.byKey.get(p.pos?.h);
+    return node('li', {}, node('span', {}, node('b', { textContent: p.name }), node('small', { textContent: item ? `schaut sich „${item.title}“ an` : 'stöbert' })),
+      node('button', { className: 'btn', textContent: 'Hingehen', disabled: !p.pos, onclick: () => goToPerson(p) }));
+  }) : [node('li', { className: 'none', textContent: 'Gerade bist nur du hier. Wer sich mit Zugriff auf denselben Plex-Server anmeldet, taucht im Laden auf.' })]));
+}
+// Neben die Person stellen, auf einen freien Platz, Blick zu ihr
+function goToPerson(p) {
+  closePanel(true);
+  const { x, z, y } = p.pos;
+  for (const a of [0, 0.9, -0.9, 1.8, -1.8, Math.PI]) {
+    const nx = x - Math.sin(y + a) * 1.3, nz = z - Math.cos(y + a) * 1.3;
+    if (!store.controls.blocked(nx, nz)) return travel({ x: nx, z: nz, yaw: Math.atan2(nx - x, nz - z) });
+  }
+}
+// ---------------- Wunschbrett ----------------
+let wishes = [];
+async function loadWishes() {
+  try { setWishes((await api('/api/wishes')).wishes); } catch (_) { /* Brett bleibt, wie es ist */ }
+}
+function setWishes(list) {
+  wishes = list;
+  store.setWishes(list);
+  if (S.panel === 'wishes') drawWishes();
+}
+const sameWish = (w, r) => (w.guid && r.guid ? w.guid === r.guid : norm(w.title) === norm(r.title) && w.type === r.type && w.year === r.year);
+function wishRow(it, info, ...buttons) {
+  const u = it.thumb && coverUrl({ thumb: it.thumb, discover: true }, 200, 300);
+  return node('li', {}, u ? node('img', { src: u, loading: 'lazy', alt: '' }) : node('span', { className: 'ph' }),
+    node('span', {}, node('b', { textContent: it.title }), node('small', { textContent: [it.year, it.type === 'show' ? 'Serie' : 'Film', info].filter(Boolean).join('  ·  ') })), ...buttons);
+}
+async function sendWish(path, opts, done) {
+  try {
+    setWishes((await api(path, { headers: { 'Content-Type': 'application/json' }, ...opts })).wishes);
+    toast(done);
+  } catch (e) {
+    toast(e.message === 'full' ? 'Das Brett ist voll. Nimm zuerst einen deiner Wünsche ab.' : 'Der Wunsch konnte nicht gespeichert werden. Bitte noch einmal versuchen.');
+  }
+}
+const addWish = ({ guid, title, year, type, thumb }) => sendWish('/api/wishes', { method: 'POST', body: JSON.stringify({ guid, title, year, type, thumb }) }, `„${title}“ hängt am Brett`);
+const btn = (textContent, onclick) => node('button', { className: 'btn', textContent, onclick });
+function drawWishes() {
+  $('#wishes').replaceChildren(...(wishes.length ? wishes.map((w) => wishRow(w, 'gesucht von ' + w.by.join(', '),
+    w.mine ? btn('Zurückziehen', () => sendWish('/api/wishes/' + w.id, { method: 'DELETE' }, 'Wunsch zurückgezogen')) : btn('Will ich auch', () => addWish(w)),
+    w.removable && !(w.mine && w.by.length === 1) ? btn('Abnehmen', () => sendWish(`/api/wishes/${w.id}?all=1`, { method: 'DELETE' }, 'Vom Brett genommen')) : null))
+    : [node('li', { className: 'none', textContent: 'Noch keine Wünsche. Such oben nach einem Film, der im Laden fehlt.' })]));
+  if (wishHits) drawHits();
+}
+let wishHits = null, wishT, wishRun = 0;
+function searchWish() {
+  clearTimeout(wishT);
+  const q = $('#wish-q').value.trim(), run = ++wishRun;
+  if (q.length < 2) { wishHits = null; $('#wish-hits').replaceChildren(); return; }
+  wishT = setTimeout(async () => {
+    try {
+      const { items } = await api('/api/discover?q=' + encodeURIComponent(q));
+      if (run === wishRun) { wishHits = { q, items }; drawHits(); }
+    } catch (_) {
+      if (run === wishRun) { wishHits = { q, items: [], failed: true }; drawHits(); }
+    }
+  }, 350);
+}
+function drawHits() {
+  const { q, items, failed } = wishHits;
+  const rows = items.slice(0, 8).map((r) => {
+    const own = S.byGuid.get(r.guid);
+    if (own) return wishRow(r, 'steht schon im Laden', btn('Zum Regal', () => goToItem(own)));
+    const w = wishes.find((x) => sameWish(x, r));
+    return wishRow(r, null, w?.mine ? node('span', { className: 'meta', textContent: 'hängt am Brett' }) : btn(w ? 'Will ich auch' : 'Wünschen', () => addWish(r)));
+  });
+  // Nichts Passendes gefunden: als freien Text ans Brett
+  if (!rows.length) rows.push(node('li', { className: 'none' }, node('span', { textContent: failed ? 'Die Plex-Suche antwortet gerade nicht.' : 'Plex kennt dazu nichts.' }),
+    btn(`„${q}“ als Film wünschen`, () => addWish({ title: q, type: 'movie' })), btn('als Serie', () => addWish({ title: q, type: 'show' }))));
+  $('#wish-hits').replaceChildren(...rows);
+}
+
+function toggleSound() { $('#sound span').textContent = sound.toggle() ? 'Ton an' : 'Ton aus'; }
+
 // ---------------- Ereignisse ----------------
+$('#sound span').textContent = sound.on ? 'Ton an' : 'Ton aus';
+$('#sound').onclick = toggleSound;
+$('#wish-q').addEventListener('input', searchWish);
+$('#wish-go').onclick = () => { closePanel(true); travel(store.boardSpot); };
+$('#wave').onclick = () => { closePanel(true); wave(); };
+$('#point').onclick = goToPoint;
+$('#d-show').onclick = () => pointAt(S.item);
+addEventListener('pointerdown', () => { if (S.inside) sound.start(); });
 $('#plex-login-btn').onclick = startLogin;
 $('#resume').onclick = resume;
 $('#logout').onclick = async () => { await api('/api/logout', { method: 'POST' }).catch(() => {}); location.reload(); };
@@ -391,6 +551,12 @@ addEventListener('keydown', (e) => {
   else if (k === 'l') S.panel ? closePanel(true) : openPanel('plan');
   else if (k === 'v' && canLockKeys && !e.repeat) toggleFull();
   else if (k === 'm' && !e.repeat) goToWatchlist();
+  else if (k === 'b' && !e.repeat) { e.preventDefault(); S.panel ? closePanel(true) : openPanel('wishes'); }
+  else if (k === 'n' && !e.repeat) toggleSound();
+  else if (k === 'p' && !e.repeat) S.panel ? closePanel(true) : openPanel('people');
+  else if (k === 'g' && !e.repeat) goToPoint();
+  else if (k === 'q' && !e.repeat && !S.panel) wave();
+  else if (k === 't' && !e.repeat && !S.panel) pointAt(S.item || store.hover?.item);
   else if (k === 'e' && !e.repeat) S.item ? closeDetail(true) : !S.panel && store.pick(null);
   else if (k === 'r' && S.item) store.flip();
 });

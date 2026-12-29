@@ -5,7 +5,10 @@ import fs from 'node:fs';
 import zlib from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Readable } from 'node:stream';
 import * as plex from './plex.js';
+import { attachRooms } from './rooms.js';
+import { Wishes, displayName } from './wishes.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = process.env.DATA_DIR || '/data';
@@ -46,6 +49,7 @@ function persistSessions() {
   const active = Object.entries(sessions).filter(([, s]) => s.token);
   saveJson('sessions.json', Object.fromEntries(active));
 }
+const wishes = new Wishes(() => loadJson('wishes.json', {}), (d) => saveJson('wishes.json', d));
 const pins = {}; // pinId -> { sid }
 
 const app = express();
@@ -85,7 +89,7 @@ app.get('/api/state', async (req, res) => {
   const sess = getSession(req);
   if (!sess || !sess.s.token) return res.json({ loggedIn: false });
   // Noch kein Server gefunden oder PLEX_SERVER_URL geaendert -> neu verbinden
-  if (!sess.s.serverBase || (FORCED_SERVER_URL && sess.s.serverBase !== FORCED_SERVER_URL)) {
+  if (!sess.s.serverBase || sess.s.owned === undefined || (FORCED_SERVER_URL && sess.s.serverBase !== FORCED_SERVER_URL)) {
     await autoConnect(sess.sid).catch(() => {});
   }
   res.json({
@@ -157,6 +161,7 @@ function useServer(s, srv, conn) {
   s.serverToken = conn.token;
   s.serverName = srv ? srv.name : 'Plex';
   s.serverId = srv ? srv.clientIdentifier : null;
+  s.owned = !!srv?.owned;
   persistSessions();
 }
 
@@ -203,6 +208,7 @@ app.post('/api/logout', (req, res) => {
   const sess = getSession(req);
   if (sess) {
     delete sessions[sess.sid];
+    rooms.kick(sess.sid);
     persistSessions();
   }
   res.clearCookie('sid');
@@ -232,13 +238,19 @@ app.get('/api/library', async (req, res) => {
   const sess = requireServer(req, res);
   if (!sess) return;
   const build = () => {
-    const { serverBase, serverToken } = sess.s;
+    const { serverBase, serverToken, serverId } = sess.s;
     const key = serverBase + '|' + serverToken;
     const hit = libraryCache.get(key);
     if (hit && Date.now() - hit.time < 5 * 60 * 1000) return hit.data;
     const data = plex
       .getLibrary(serverBase, serverToken, CLIENT_ID)
-      .then((items) => zlib.gzipSync(JSON.stringify({ items })));
+      .then((items) => {
+        // Erfuellte Wuensche fallen vom Brett
+        const id = serverId || serverBase;
+        const slim = items.map((i) => ({ guid: i.plexGuid, title: i.title, year: i.year, type: i.type }));
+        if (wishes.prune(id, slim)) rooms.tell(id, { t: 'wishes' });
+        return zlib.gzipSync(JSON.stringify({ items }));
+      });
     libraryCache.set(key, { time: Date.now(), data });
     data.catch(() => libraryCache.delete(key));
     return data;
@@ -309,6 +321,34 @@ app.get('/api/children/:ratingKey', async (req, res) => {
     res.json(out);
   } catch (e) {
     res.status(502).json({ error: String(e.message || e) });
+  }
+});
+
+// Trailer: ?check=1 sagt nur, ob es einen gibt; sonst wird das Video durchgereicht
+app.get('/api/trailer/:ratingKey', async (req, res) => {
+  const sess = requireServer(req, res);
+  if (!sess) return;
+  if (!/^\d+$/.test(req.params.ratingKey)) return res.status(400).end();
+  const { serverBase, serverToken } = sess.s;
+  try {
+    const key = await plex.getTrailer(serverBase, serverToken, CLIENT_ID, req.params.ratingKey);
+    if (req.query.check) return res.json({ trailer: !!key });
+    if (!key) return res.status(404).end();
+    const url = new URL(serverBase + key);
+    // Token als Parameter statt Header: bei Weiterleitungen zu Fremdservern faellt er weg
+    url.searchParams.set('X-Plex-Token', serverToken);
+    const ctrl = new AbortController();
+    res.on('close', () => ctrl.abort());
+    const r = await fetch(url, { signal: ctrl.signal, headers: req.headers.range ? { Range: req.headers.range } : {} });
+    if (!r.ok || !r.body) return res.status(502).end();
+    res.status(r.status);
+    for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
+      if (r.headers.get(h)) res.set(h, r.headers.get(h));
+    }
+    res.set('Cache-Control', 'private, max-age=3600');
+    Readable.fromWeb(r.body).on('error', () => res.destroy()).pipe(res);
+  } catch (_) {
+    if (!res.headersSent) res.status(502).end();
   }
 });
 
@@ -400,6 +440,58 @@ app.get('/api/search', async (req, res) => {
   }
 });
 
+// ---------- Wunschbrett ----------
+const roomOf = (s) => s.serverId || s.serverBase;
+// Erfuellte Wuensche gezielt bei Plex nachschlagen: regelmaessig und beim Blick aufs Brett
+const lastCheck = new Map();
+async function checkWishes(room) {
+  if (Date.now() - (lastCheck.get(room) || 0) < 60 * 1000) return;
+  lastCheck.set(room, Date.now());
+  const s = Object.values(sessions).filter((x) => x.serverBase && roomOf(x) === room).sort((a, b) => !!b.owned - !!a.owned)[0];
+  if (!s) return;
+  const done = [];
+  for (const w of wishes.list(room).slice()) {
+    if (w.guid && (await plex.hasGuid(s.serverBase, s.serverToken, CLIENT_ID, w.guid))) done.push(w.id);
+  }
+  if (!done.length) return;
+  wishes.drop(room, done);
+  libraryCache.clear(); // damit der neue Film beim naechsten Laden gleich im Regal steht
+  rooms.tell(room, { t: 'wishes' });
+}
+setInterval(() => { for (const room of Object.keys(wishes.data)) if (wishes.list(room).length) checkWishes(room).catch(() => {}); }, 5 * 60 * 1000).unref();
+
+app.get('/api/wishes', (req, res) => {
+  const sess = requireServer(req, res);
+  if (sess) checkWishes(roomOf(sess.s)).catch(() => {});
+  if (sess) res.json({ wishes: wishes.view(roomOf(sess.s), sess.s.user, sess.s.owned) });
+});
+app.post('/api/wishes', (req, res) => {
+  const sess = requireServer(req, res);
+  if (!sess) return;
+  const out = wishes.add(roomOf(sess.s), sess.s.user, req.body);
+  if (out.error) return res.status(out.error === 'full' ? 409 : 400).json({ error: out.error });
+  rooms.tell(roomOf(sess.s), { t: 'wishes', name: displayName(sess.s.user), title: out.wish.title, fresh: !!out.fresh });
+  res.json({ wishes: wishes.view(roomOf(sess.s), sess.s.user, sess.s.owned) });
+});
+app.delete('/api/wishes/:id', (req, res) => {
+  const sess = requireServer(req, res);
+  if (!sess) return;
+  const all = req.query.all === '1' && sess.s.owned;
+  if (wishes.remove(roomOf(sess.s), sess.s.user, req.params.id, all)) rooms.tell(roomOf(sess.s), { t: 'wishes' });
+  res.json({ wishes: wishes.view(roomOf(sess.s), sess.s.user, sess.s.owned) });
+});
+app.get('/api/discover', async (req, res) => {
+  const sess = requireServer(req, res);
+  if (!sess) return;
+  const q = String(req.query.q || '').trim().slice(0, 100);
+  if (q.length < 2) return res.json({ items: [] });
+  try {
+    res.json({ items: await plex.searchDiscover(CLIENT_ID, sess.s.token, q) });
+  } catch (e) {
+    res.status(502).json({ error: String(e.message || e) });
+  }
+});
+
 app.post('/api/watchlist', async (req, res) => {
   const sess = getSession(req);
   if (!sess || !sess.s.token) return res.status(401).json({ error: 'not_authenticated' });
@@ -424,8 +516,10 @@ app.get('*', (req, res) => {
   res.sendFile(path.join(FRONTEND_DIR, 'index.html'));
 });
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   console.log(`Retro Video Store laeuft auf Port ${PORT}`);
   console.log(`Client-ID: ${CLIENT_ID}`);
   if (FORCED_SERVER_URL) console.log(`Erzwungene Plex-URL: ${FORCED_SERVER_URL}`);
 });
+
+const rooms = attachRooms(server, (sid) => sessions[sid]);

@@ -226,6 +226,7 @@ export async function getLibrary(base, token, clientId) {
           genres: m.genres,
           rating: m.audienceRating || m.rating,
           addedAt: it.addedAt,
+          viewedAt: it.lastViewedAt,
           watched: !!m.watched,
           plexGuid: m.plexGuid,
         });
@@ -266,6 +267,26 @@ export async function getMetadata(base, token, clientId, ratingKey) {
   mapped.studio = it.studio;
   mapped.tagline = it.tagline;
   return mapped;
+}
+
+// Trailer eines Titels: liefert den Part-Pfad auf dem Plex-Server oder null.
+export async function getTrailer(base, token, clientId, ratingKey) {
+  const data = await pmsGet(base, token, clientId, `/library/metadata/${ratingKey}/extras`);
+  const list = (data?.MediaContainer?.Metadata || []).filter((e) => e.subtype === 'trailer');
+  for (const extra of list.slice(0, 3)) {
+    let media = extra.Media || [];
+    if (!media.some((m) => m.Part?.[0]?.key) && extra.key?.startsWith('/')) {
+      const full = await pmsGet(base, token, clientId, extra.key).catch(() => null);
+      media = full?.MediaContainer?.Metadata?.[0]?.Media || [];
+    }
+    // Fuer den kleinen Fernseher reicht 720p; mkv & Co. spielt der Browser nicht
+    const parts = media
+      .map((m) => ({ h: m.height || 480, key: m.Part?.[0]?.key, c: m.container || m.Part?.[0]?.container }))
+      .filter((m) => m.key?.startsWith('/') && (!m.c || ['mp4', 'mov', 'm4v', 'webm'].includes(m.c)));
+    parts.sort((a, b) => (a.h > 720) - (b.h > 720) || (a.h > 720 ? a.h - b.h : b.h - a.h));
+    if (parts[0]) return parts[0].key;
+  }
+  return null;
 }
 
 export async function getChildren(base, token, clientId, ratingKey) {
@@ -375,6 +396,28 @@ export async function fetchDiscoverImage(token, pathStr, w, h) {
     url.searchParams.set('X-Plex-Token', token);
   }
   return jfetch(url.toString(), {}, 12000);
+}
+
+// Steht dieser Titel inzwischen in irgendeiner Bibliothek des Servers?
+export async function hasGuid(base, token, clientId, guid) {
+  const data = await pmsGet(base, token, clientId, '/library/all', { guid, 'X-Plex-Container-Start': 0, 'X-Plex-Container-Size': 5 });
+  return (data?.MediaContainer?.Metadata || []).some((m) => m.guid === guid);
+}
+
+// Suche in der gesamten Plex-Datenbank, nicht nur auf dem eigenen Server.
+export async function searchDiscover(clientId, token, query) {
+  const url = new URL(`${DISCOVER}/library/search`);
+  for (const [k, v] of Object.entries({ query, limit: 20, searchTypes: 'movies,tv', searchProviders: 'discover', includeMetadata: 1 })) url.searchParams.set(k, v);
+  const res = await jfetch(url.toString(), { headers: plexHeaders(clientId, token) });
+  if (!res.ok) throw new Error(`Plex-Suche fehlgeschlagen: ${res.status}`);
+  const groups = (await res.json())?.MediaContainer?.SearchResults || [];
+  const seen = new Set();
+  return groups
+    .flatMap((g) => g.SearchResult || [])
+    .map((r) => r.Metadata)
+    .filter((m) => m && ['movie', 'show'].includes(m.type) && m.guid && !seen.has(m.guid) && seen.add(m.guid))
+    .slice(0, 20)
+    .map((m) => ({ guid: m.guid, title: m.title, year: m.year, type: m.type, thumb: m.thumb || null }));
 }
 
 // ratingKey = globale Plex-Metadaten-ID (Suffix aus plex://movie/<id>)

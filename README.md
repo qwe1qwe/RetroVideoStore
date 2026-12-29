@@ -13,6 +13,15 @@ deiner Bibliothek steht wirklich im Laden, der Raum wächst mit der Sammlung.
 - **Hüllen in die Hand nehmen**, drehen, Rückseite lesen, Staffeln ansehen
 - **Echte Plex-Merkliste** als eigenes Regal, Änderungen gehen direkt in dein Plex-Konto
 - **Gesehen-Status**: gesehene Titel sind ausgegraut und tragen einen grünen Haken
+- **Zusammen stöbern**: Wer denselben Plex-Server nutzt, läuft als Figur mit Plex-Namen im
+  selben Laden herum. Winken, auf Filme zeigen, sehen, was andere in der Hand haben
+- **Wunschbrett „Gesucht“** neben der Kasse: fehlende Titel anfragen, alle sehen die Liste.
+  Sobald ein Titel in der Bibliothek ist, fällt er von selbst vom Brett
+- **Trailer auf dem Röhrenfernseher** über der Kasse, sofern Plex zu den Filmen welche hat
+- **Verkäufer** mit Tipps nach dem, was du zuletzt gesehen hast
+- **Tageszeit und Deko**: Blick auf die Straße nach Uhrzeit, Schnee im Dezember, dazu Schmuck zu
+  Valentinstag (14.2.), Ostern (Gründonnerstag bis Ostermontag), Halloween (Oktober), Weihnachten
+  (20. bis 26.12.) und Silvester mit Raketen (31.12. und 1.1.). Vorschau: `?datum=2026-12-31T23:00`
 - **Suche und Ladenplan** bringen dich direkt vor das richtige Regal
 - **Große Bibliotheken**: Cover laden erst in deiner Nähe und werden weiter weg wieder freigegeben
 
@@ -24,7 +33,10 @@ deiner Bibliothek steht wirklich im Laden, der Raum wächst mit der Sammlung.
 | Klick oder `E` | Hülle nehmen / zurückstellen |
 | `R` oder ziehen | Hülle umdrehen |
 | `Strg` oder `C` | ducken (halten oder antippen), `Strg` nur im Vollbild |
-| `V` | Vollbild an/aus |
+| `Q` / `T` | winken / auf die anvisierte Hülle zeigen |
+| `G` | zu dem Film gehen, auf den jemand zeigt |
+| `P` / `B` | wer ist im Laden / Wunschbrett |
+| `N` / `V` | Ton / Vollbild an und aus |
 | `Leertaste` | springen |
 | `F` / `L` / `M` | Suche / Ladenplan / Merkliste |
 | `Esc` | Maus freigeben |
@@ -84,6 +96,8 @@ der Server-Discovery funktioniert meist auch mit gültigem Zertifikat.
   - `sessions.json` – angemeldete Sitzungen (Token werden hier serverseitig gehalten,
     nie an den Browser gegeben; der Browser bekommt nur ein `sid`-Cookie)
 
+  - `wishes.json` – Wünsche am Brett „Gesucht“ mit Plex-Namen
+
 Löschen von `./data/sessions.json` meldet alle wieder ab.
 
 ## Architektur
@@ -114,5 +128,5 @@ Der `ratingKey` für die Watchlist ist die globale Plex-Metadaten-ID
 - Die Merkliste funktioniert nur für Titel mit gültigem `plex://`-Match (gilt für fast
   alle korrekt gematchten Filme/Serien).
 - "Gesehen" bei Serien = alle Episoden gesehen (`viewedLeafCount >= leafCount`).
-- Reverse-Proxy (Nginx Proxy Manager o. Ä.): einfach auf den `HOST_PORT` zeigen; es wird
-  nur ein HTTP-Port benötigt.
+- Reverse-Proxy (Nginx Proxy Manager o. Ä.): auf den `HOST_PORT` zeigen und beim Proxy-Host
+  **Websockets Support** einschalten, sonst siehst du die anderen im Laden nicht.
