@@ -18,7 +18,7 @@ export const DEPT = {
   watchlist: { name: 'Merkliste', bg: '#ffd21f', fg: '#0b2a75' },
   fresh: { name: 'Neu eingetroffen', bg: '#e8481c', fg: '#ffffff' },
   theme: { name: 'Thema der Woche', bg: '#6b2fa0', fg: '#ffffff' },
-  lager: { name: 'Hinterzimmer', bg: '#3b2f1e', fg: '#ffd21f' },
+  lager: { name: 'Sammlerecke', bg: '#3b2f1e', fg: '#ffd21f' },
   best: { name: 'Bestbewertet', bg: '#0b7a5b', fg: '#ffffff' },
 };
 
@@ -77,6 +77,101 @@ export function weekTheme(items, now = Date.now()) {
   let seed = (week * 48271) % 2147483646 + 1;
   const list = t.list.map((i) => [(seed = (seed * 16807) % 2147483647), i]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
   return { title: t.title, list: list.slice(0, PER_BAY * 3) };
+}
+
+// Sammlerecke: jedes Regal hat ein Kriterium, die Auswahl wechselt taeglich und ist fuer
+// alle im Laden gleich. Personen, Laender und Studios nur, wenn es genug Filme gibt.
+export function collectorShelves(items, max, now = Date.now()) {
+  const year = new Date(now).getFullYear(), movies = items.filter((i) => i.type === 'movie');
+  let seed = (Math.floor(now / 864e5) * 48271) % 2147483646 + 1;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 5; i++) rnd();
+  const group = (get) => {
+    const m = new Map();
+    for (const it of movies) for (const k of new Set([].concat(get(it) ?? []))) if (k) (m.get(k) || m.set(k, []).get(k)).push(it);
+    return m;
+  };
+  // Zufaellige aus den groessten Gruppen; bei kleinen Sammlungen reichen weniger Titel
+  const from = (get, title, { top = 20, min = 10, count = 1 } = {}) => {
+    const all = [...group(get)].sort((a, b) => b[1].length - a[1].length || collator.compare(String(a[0]), String(b[0])));
+    let pool = all.filter((g) => g[1].length >= min);
+    if (pool.length < count) pool = all.filter((g) => g[1].length >= 5);
+    pool = pool.slice(0, top);
+    const out = [];
+    while (out.length < count && pool.length) { const [k, list] = pool.splice(Math.floor(rnd() * pool.length), 1)[0]; out.push({ title: title(k), list }); }
+    return out;
+  };
+  const only = (title, test) => { const list = movies.filter(test); return list.length >= 5 ? [{ title, list }] : []; };
+  const age = (k) => { const m = /^(?:de\/|FSK\s*)(\d+)/i.exec(k); return m ? 'FSK ' + m[1] : 'Freigabe ' + k; };
+  const old = [1950, 1960, 1970, 1980].filter((y) => movies.filter((i) => i.year && i.year < y).length >= 10);
+  const limit = old[Math.floor(rnd() * old.length)];
+  const fresh = only(`Aus ${year}`, (i) => i.year === year);
+  const kinds = [
+    from((i) => i.year && Math.floor(i.year / 10) * 10, (d) => (d < 2000 ? `Die ${d % 100}er` : `Die ${d}er`)),
+    limit ? only(`Älter als ${limit}`, (i) => i.year && i.year < limit) : [],
+    fresh.length ? fresh : only(`Aus ${year - 1}`, (i) => i.year === year - 1),
+    from((i) => i.year, (y) => `Jahrgang ${y}`, { top: 40 }),
+    from((i) => i.age, age, { count: 2 }),
+    only('Schlecht bewertet', (i) => i.rating > 0 && i.rating < 5),
+    from((i) => i.directors, (n) => `Regie: ${n}`, { count: 2, min: 7 }),
+    from((i) => i.cast, (n) => `Mit ${n}`, { count: 3, min: 8, top: 30 }),
+    from((i) => i.countries, (n) => `Land: ${n}`, { count: 1, top: 12 }),
+    from((i) => i.studio, (n) => `Studio: ${n}`, { count: 1 }),
+  ].flat();
+  // Fehlt ein Kriterium (etwa ohne Freigaben), fuellen weitere Jahrgaenge und Darsteller auf
+  if (kinds.length < max) {
+    const have = new Set(kinds.map((k) => k.title));
+    const more = [...from((i) => i.cast, (n) => `Mit ${n}`, { count: 8, min: 8, top: 40 }), ...from((i) => i.countries, (n) => `Land: ${n}`, { count: 3 }), ...from((i) => i.year, (y) => `Jahrgang ${y}`, { count: 8, top: 40 })];
+    for (const k of more) if (kinds.length < max && !have.has(k.title)) { have.add(k.title); kinds.push(k); }
+  }
+  return kinds.slice(0, max).map(({ title, list }) => ({
+    title, list: list.map((i) => [rnd(), i]).sort((a, b) => a[0] - b[0]).slice(0, PER_BAY).map((x) => x[1]).sort((a, b) => (a.year || 0) - (b.year || 0)),
+  }));
+}
+
+// Meine Sammlung: alles Gesehene, nach Jahr der letzten Wiedergabe, Neuestes zuerst.
+// Der Raum ist so gross wie die eigene Sammlung und daher bei jedem anders.
+function planArchive(items, mid, front) {
+  const seen = items.filter((i) => i.watched), bays = [], gondolas = [], colliders = [];
+  const started = items.filter((i) => i.type === 'show' && !i.watched && i.seenLeaves > 0);
+  const recent = (a, b) => (b.viewedAt || 0) - (a.viewedAt || 0) || collator.compare(sortKey(a), sortKey(b));
+  const shelves = (dept, label) => {
+    const years = new Map();
+    for (const i of seen.filter((s) => s.type === dept).sort(recent)) {
+      const y = i.viewedAt ? new Date(i.viewedAt * 1000).getFullYear() : 'früher';
+      if (!years.has(y)) years.set(y, []);
+      years.get(y).push(i);
+    }
+    return [...years].flatMap(([y, list]) => chunk(list, `${label} ${y}`, dept));
+  };
+  const depts = [shelves('movie', 'Filme'), [...chunk(started.sort(recent), 'Angefangen', 'show'), ...shelves('show', 'Serien')]].filter((d) => d.length);
+  const n = depts.reduce((s, d) => s + d.length, 0), step = AISLE + BAY_D * 2;
+  const side = Math.max(3, Math.min(14, Math.round(Math.sqrt((n * step) / 2)))), z0 = front - 4.2;
+  let x = 0;
+  for (const queue of depts) {
+    if (x) x += 0.9;
+    while (queue.length) {
+      const len = Math.min(side, Math.ceil(queue.length / 2));
+      gondolas.push({ x, len, dept: queue[0].dept });
+      const put = (z, rot) => { const b = queue.shift(); if (b) bays.push({ ...b, range: '', x, z: z0 + z, rot, feature: true, annex: true, seen: true }); };
+      for (let i = 0; i < len; i++) put(-(i + 0.5), Math.PI / 2);
+      for (let i = 0; i < len; i++) put(-(len - i - 0.5), -Math.PI / 2);
+      x += step;
+    }
+  }
+  // Auf die Raummitte schieben
+  const last = gondolas.length ? gondolas[gondolas.length - 1].x : 0, shift = mid - last / 2;
+  for (const o of [...bays, ...gondolas]) o.x += shift;
+  const half = Math.max(5, last / 2 + step);
+  for (const g of gondolas) { g.z = z0; colliders.push([g.x - BAY_D, g.x + BAY_D, z0 - g.len - 0.03, z0 + 0.03]); }
+  const movies = items.filter((i) => i.type === 'movie'), shows = items.filter((i) => i.type === 'show');
+  const hours = movies.reduce((s, i) => s + (i.watched ? i.duration || 0 : 0), 0) + shows.reduce((s, i) => s + (i.seenLeaves || 0) * (i.duration || 0), 0);
+  const done = (list) => list.filter((i) => i.watched).length;
+  return {
+    bays, gondolas, colliders,
+    room: { x0: mid - half, x1: mid + half, z0: z0 - (gondolas.length ? side : 1) - 2.6, z1: front },
+    stats: { movies: done(movies), allMovies: movies.length, shows: done(shows), allShows: shows.length, started: started.length, episodes: shows.reduce((s, i) => s + (i.seenLeaves || 0), 0), hours: Math.round(hours / 36e5) },
+  };
 }
 
 export function planStore(items, watchlist) {
@@ -179,16 +274,26 @@ export function planStore(items, watchlist) {
     door: { x: x0 + 1.4, z: room.z0, ry: 0 }, spawn: { x: mid, z: kr.z1 - 1.3, yaw: 0 },
     exit: { x: mid, z: kr.z1, ry: Math.PI }, back: { x: x0 + 1.4, z: room.z0 + 1.5, yaw: Math.PI },
   };
-  const lr = { x0: mid - 2.6, x1: mid + 2.6, z0: room.z0 - 42, z1: room.z0 - 37.6 };
+  const lr = { x0: mid - 4, x1: mid + 4, z0: room.z0 - 45, z1: room.z0 - 37.4 };
   const lager = {
     room: lr, door: { x: x1 - 1.4, z: room.z0, ry: 0 }, spawn: { x: mid, z: lr.z1 - 1.3, yaw: 0 },
     exit: { x: mid, z: lr.z1, ry: Math.PI }, back: { x: x1 - 1.4, z: room.z0 + 1.5, yaw: Math.PI },
   };
-  // Vergessene Schaetze: lange da und nie angesehen
-  const forgotten = items.filter((i) => !i.watched && i.addedAt).sort((a, b) => a.addedAt - b.addedAt).slice(0, 4 * PER_BAY);
-  for (let i = 0; i < 4; i++) {
-    bays.push({ items: forgotten.slice(i * PER_BAY, (i + 1) * PER_BAY), title: 'Nie angesehen', dept: 'lager', range: '', x: mid - 2 + i + 0.5, z: lr.z0, rot: 0, feature: true, annex: true });
-  }
+  // Sammlerecke: vier Regale links, sechs hinten, vier rechts
+  const places = [
+    ...[3, 2, 1, 0].map((i) => ({ x: lr.x0, z: lr.z0 + 1.4 + i, rot: Math.PI / 2 })),
+    ...[0, 1, 2, 3, 4, 5].map((i) => ({ x: mid - 2.5 + i, z: lr.z0, rot: 0 })),
+    ...[0, 1, 2, 3].map((i) => ({ x: lr.x1, z: lr.z0 + 1.4 + i, rot: -Math.PI / 2 })),
+  ];
+  collectorShelves(items, places.length).forEach((c, i) => {
+    bays.push({ items: c.list, title: c.title, dept: 'lager', range: '', ...places[i], feature: true, annex: true });
+  });
+  const archive = planArchive(items, mid, room.z0 - 60), ar = archive.room;
+  bays.push(...archive.bays);
+  Object.assign(archive, {
+    door: { x: x0, z: 4.55, ry: Math.PI / 2 }, spawn: { x: mid, z: ar.z1 - 1.3, yaw: 0 },
+    exit: { x: mid, z: ar.z1, ry: Math.PI }, back: { x: x0 + 1.5, z: 4.55, yaw: -Math.PI / 2 },
+  });
   const arcade = { x: x0 + 5.3, z: LOBBY - 0.75 };
 
   // Gaenge mit Genre-Schildern
@@ -216,14 +321,15 @@ export function planStore(items, watchlist) {
   if (items.length) colliders.push([mid - wallN - 0.6, mid + wallN + 0.6, room.z0, room.z0 + BAY_D]);
 
   if (theme) colliders.push([x1 - BAY_D, x1, -3.3, -0.3]);
-  colliders.push([mid - 2, mid + 2, lr.z0, lr.z0 + BAY_D]);
+  colliders.push([mid - 3, mid + 3, lr.z0, lr.z0 + BAY_D], [lr.x0, lr.x0 + BAY_D, lr.z0 + 0.9, lr.z0 + 4.9], [lr.x1 - BAY_D, lr.x1, lr.z0 + 0.9, lr.z0 + 4.9]);
   colliders.push([arcade.x - 0.42, arcade.x + 0.42, arcade.z - 0.36, arcade.z + 0.36]);
   colliders.push([lr.x0, lr.x0 + 0.85, lr.z1 - 1.95, lr.z1 - 0.6], [lr.x1 - 0.85, lr.x1, lr.z1 - 1.8, lr.z1 - 0.5]);
   for (const z of rows) for (const s of [-1, 1]) colliders.push([mid + (s < 0 ? -3.32 : 0.76), mid + (s < 0 ? -0.76 : 3.32), z - 0.24, z + 0.27, 0.98]);
+  colliders.push(...archive.colliders);
   colliders.push([kr.x0 + 1, kr.x1 - 1, kr.z0, kr.z0 + 1.1, 0.35]);
   const spawnAisle = aisles.length ? aisles.reduce((a, b) => (Math.abs(b.x - mid) < Math.abs(a.x - mid) ? b : a)).x : mid;
   return {
-    theme, kino, lager, arcade, zones: [room, kr, lr],
+    theme, kino, lager, archive, arcade, zones: [room, kr, lr, ar],
     bays, wlBays, gondolas, aisles, room, counter, colliders, depts, side,
     spawn: { x: spawnAisle, z: LOBBY - 1.6, yaw: 0 },
     totals: { movie: items.filter((i) => i.type === 'movie').length, show: items.filter((i) => i.type === 'show').length },

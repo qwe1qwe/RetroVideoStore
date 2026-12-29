@@ -18,10 +18,14 @@ deiner Bibliothek steht wirklich im Laden, der Raum wächst mit der Sammlung.
 - **Mehrere Läden**: Jeder Plex-Server ist ein eigener Laden mit eigenen Leuten und eigenem
   Wunschbrett. Auswahl nach dem Anmelden und jederzeit über „Läden“ (entfällt, wenn
   `PLEX_SERVER_URL` gesetzt ist)
-- **Kino**: eigener Saal mit Leinwand und Sesseln, in dem alle gemeinsam Trailer schauen
+- **Kino**: eigener Saal, in dem ihr zusammen echte Filme und Serienfolgen aus Plex schaut. Pause und
+  Spulen gelten für alle, nach einer Folge kommt die nächste. Ohne Film laufen Trailer
+- **Meine Sammlung**: privater Raum mit allem, was du gesehen hast, nach Jahren sortiert, samt
+  Bilanz (Filme, Serien, Stunden). Niemand sonst kann hinein
 - **Filmquiz** am Automaten: verpixelte Cover aus der Bibliothek erraten, Bestenliste je Laden
 - **Thema der Woche**: ein Regal, das jede Woche automatisch wechselt
-- **Unfug**: Popcorn werfen, eine Ladenkatze, ein Vorhang und täglich ein verstecktes goldenes Ticket
+- **Unfug**: Popcorn werfen, eine Ladenkatze, eine Sammlerecke hinter dem Vorhang (Regale nach Jahrzehnt,
+  Jahrgang, FSK, Regie, Darstellern, Land, Studio und schlechter Bewertung, täglich neu) und täglich ein verstecktes goldenes Ticket
 - **Wunschbrett „Gesucht“** neben der Kasse: fehlende Titel anfragen, alle sehen die Liste.
   Sobald ein Titel in der Bibliothek ist, fällt er von selbst vom Brett
 - **Trailer auf dem Röhrenfernseher** über der Kasse, sofern Plex zu den Filmen welche hat.
@@ -47,6 +51,7 @@ deiner Bibliothek steht wirklich im Laden, der Raum wächst mit der Sammlung.
 | `Q` / `T` | winken / auf die anvisierte Hülle zeigen |
 | `U` | Fernseher stumm / Ton an (auch Rechtsklick auf den Fernseher) |
 | `R` (ohne Hülle) | Popcorn werfen |
+| `K` / `Z` | Kinoprogramm / Großansicht der Leinwand |
 | `G` | zu dem Film gehen, auf den jemand zeigt |
 | `P` / `B` | wer ist im Laden / Wunschbrett |
 | `N` / `V` | Ton / Vollbild an und aus |
@@ -144,6 +149,10 @@ Der `ratingKey` für die Watchlist ist die globale Plex-Metadaten-ID
 (Suffix aus `plex://movie/<id>`), die aus den Bibliotheks-GUIDs extrahiert wird.
 
 ## Hinweise
+
+- Kino: Der Plex-Server wandelt den Film einmal pro Laden in H.264/AAC (bis 1080p, 8 Mbit/s) um, der
+  Store reicht ihn an alle weiter. Je Zuschauer braucht der Upload des Store-Servers also bis zu
+  8 Mbit/s. Zuschauer brauchen selbst Zugriff auf den Titel, ihr Fortschritt landet in ihrem Plex-Konto.
 
 - Die Merkliste funktioniert nur für Titel mit gültigem `plex://`-Match (gilt für fast
   alle korrekt gematchten Filme/Serien).

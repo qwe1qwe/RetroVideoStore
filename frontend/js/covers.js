@@ -136,12 +136,13 @@ export class Covers {
     this.writeQuad(a.array, i, m);
     a.needsUpdate = true;
   }
-  info(it) { return { title: it.title, watched: it.watched, star: this.onWatchlist(it) }; }
+  // In der eigenen Sammlung ist alles gesehen, da stoert der Grauschleier
+  info(it, bay) { return { title: it.title, watched: it.watched && !bay.seen, star: this.onWatchlist(it) }; }
   load(bay) {
     const run = (bay.run = {});
     bay.loading = true;
     bay.jobs = new Set();
-    ask({ t: 'base', cols: COLS, rows: ROWS, items: bay.items.map((i) => this.info(i)) }, ({ bmp }) => {
+    ask({ t: 'base', cols: COLS, rows: ROWS, items: bay.items.map((i) => this.info(i, bay)) }, ({ bmp }) => {
       if (bay.run !== run) { bmp?.close(); return; }
       this.ready.push({ bay, run, base: bmp });
     });
@@ -150,7 +151,7 @@ export class Covers {
     const it = bay.items[i], url = coverUrl(it, CW * 2, CH * 2), run = bay.run;
     if (!url) return;
     this.active++;
-    const id = ask({ t: 'cell', url, item: this.info(it) }, ({ bmp, avg }) => {
+    const id = ask({ t: 'cell', url, item: this.info(it, bay) }, ({ bmp, avg }) => {
       this.active--;
       bay.jobs?.delete(id);
       if (!bmp) return;

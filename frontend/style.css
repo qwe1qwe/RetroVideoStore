@@ -99,7 +99,8 @@ kbd{font:600 .78rem/1 Barlow,sans-serif;padding:4px 6px;border-radius:3px;backgr
 .head h2{font-size:2.2rem;color:var(--navy)}
 #wish-q{width:100%}
 #q{flex:1}
-#q,#wish-q{min-width:0;height:50px;padding:0 15px;font:400 1.15rem Barlow,sans-serif;border:2px solid var(--blue);border-radius:5px;background:#fff;color:var(--ink)}
+#film-q{width:100%}
+#q,#wish-q,#film-q{min-width:0;height:50px;padding:0 15px;font:400 1.15rem Barlow,sans-serif;border:2px solid var(--blue);border-radius:5px;background:#fff;color:var(--ink)}
 .results{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:4px 14px}
 .results button{display:flex;gap:13px;align-items:center;width:100%;padding:7px;border:0;border-radius:5px;background:none;text-align:left;font:inherit;color:inherit;cursor:pointer}
 .results button:hover{background:#e2e6f1}
@@ -143,6 +144,15 @@ kbd{font:600 .78rem/1 Barlow,sans-serif;padding:4px 6px;border-radius:3px;backgr
 #quiz-scores li{padding:4px 0}
 #quiz-scores span{float:right;color:var(--mute)}
 @media(max-width:560px){.quiz{gap:14px}#quiz-img{width:118px}#quiz-options .btn{min-height:44px;font-size:.92rem;padding:8px 10px}}
+.zoom .bar,.zoom #cross,.zoom .label,.zoom #resume,.zoom #stick,.zoom #pads{display:none!important}
+.now{font:800 italic 2rem/1.1 'Barlow Condensed',sans-serif;color:var(--navy)}
+#film-seek{width:100%;margin:14px 0 0;accent-color:var(--blue);height:26px}
+#p-film .row{margin-top:8px;align-items:center}
+#p-film h3{font-size:1.5rem;color:var(--navy);margin:22px 0 8px}
+#p-film .full{display:block}
+#film-trailer{margin-top:18px}
+#p-film select{height:42px;padding:0 10px;font:600 1rem Barlow,sans-serif;border:2px solid var(--blue);border-radius:5px;background:#fff;color:var(--ink)}
+#film-time{font-variant-numeric:tabular-nums}
 #roster{position:fixed;z-index:9;top:74px;left:50%;transform:translateX(-50%);width:min(460px,92vw);max-height:70vh;overflow:hidden;background:rgba(11,42,117,.94);color:#fff;border-radius:6px;padding:18px 24px;pointer-events:none}
 #roster h2{color:var(--yellow);font-size:1.7rem;margin-bottom:8px}
 #roster ul{list-style:none;padding:0}

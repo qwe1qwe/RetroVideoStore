@@ -7,6 +7,7 @@ import { planStore, fillWatchlist, slot, shelfY, shelfD, DEPT, ROWS, COLS, BAY_D
 import { Person } from './people.js';
 import { Season } from './season.js';
 import { Extras } from './extras.js';
+import { hms } from './kino.js';
 import * as T from './textures.js';
 
 const EYE = 1.66;
@@ -386,7 +387,7 @@ export class Store {
     for (let z = 4.4; z > room.z0 + 1; z -= 2.3) {
       const free = (x) => !bays.some((b) => b.feature && b.x === x && Math.abs(b.z - z) < 1.05);
       if (free(room.x1) && z < -0.2) put(0.92, 1.38, room.x1, 1.5, z, -Math.PI / 2);
-      if (free(room.x0)) put(0.92, 1.38, room.x0, 1.5, z, Math.PI / 2);
+      if (free(room.x0) && z < 3.2) put(0.92, 1.38, room.x0, 1.5, z, Math.PI / 2);
     }
     // Rueckwand neben den Neuheiten
     const feat = bays.filter((b) => b.feature && b.rot === 0 && !b.annex).map((b) => b.x);
@@ -512,11 +513,16 @@ export class Store {
     this.tv.video = null;
   }
   // Neues Objekt nur bei Aenderung, sonst baut sich die Beschriftung staendig neu auf
-  tvLabel() {
-    const name = this.tv.playing ? this.tv.trailer : '', key = name + '|' + this.tvMuted + '|' + this.hintKey;
+  filmLabel() {
+    const f = this.kino.film, key = f.id + f.paused + Math.floor(this.kino.clock());
+    if (this.filmText?.key !== key) this.filmText = { key, film: true, title: f.title, sub: [f.sub, `${hms(this.kino.clock())} von ${hms(f.d)}`, f.paused ? 'Pause' : 'Klick: Steuerung'].filter(Boolean).join('  ·  ') };
+    return this.filmText;
+  }
+  tvLabel(kino) {
+    const name = this.tv.playing ? this.tv.trailer : '', key = name + '|' + this.tvMuted + '|' + this.hintKey + '|' + !!kino;
     if (this.tvText?.key !== key) {
       const sound = this.tvMuted ? 'Ton an' : 'stummschalten';
-      this.tvText = { key, tv: true, title: name || 'Fernseher', sub: `${name ? 'Trailer  ·  ' : ''}${this.hintKey ? `Klick: nächster  ·  ${this.hintKey}: ${sound}` : this.tvMuted ? 'stumm' : 'Ton an'}` };
+      this.tvText = { key, tv: true, title: name || (kino ? 'Leinwand' : 'Fernseher'), sub: `${name ? 'Trailer  ·  ' : ''}${this.hintKey ? `Klick: ${kino ? 'Film aussuchen' : 'nächster'}  ·  ${this.hintKey}: ${sound}` : this.tvMuted ? 'stumm' : 'Ton an'}` };
     }
     return this.tvText;
   }
@@ -624,10 +630,12 @@ export class Store {
     const tv = this.tv;
     const kino = this.extras.inKino;
     const far = kino ? 1 : this.camera.position.distanceTo(tv.pos);
-    if (!this.tour && far < 13) this.findTrailer(now);
+    if (!this.tour && far < 13 && !(kino && this.kino.film)) this.findTrailer(now);
     if (tv.playing) {
       const near = Math.max(0, 1 - far / 11);
-      tv.volume?.(this.tvMuted ? 0 : near * near * 0.75, kino);
+      const film = kino && this.kino.film; // im Kino laeuft ein Film: Trailer schweigt
+      if (film && !tv.paused) { tv.video.pause(); tv.paused = true; }
+      tv.volume?.(this.tvMuted || film ? 0 : near * near * 0.75, kino);
       // Ausser Hoerweite anhalten spart Bandbreite
       // Laufen die Uhren auseinander (Puffern, Pause), wieder angleichen
       if (tv.shared && !tv.paused && now > (tv.nextSync || 0)) {
@@ -636,7 +644,7 @@ export class Store {
         if (Math.abs(tv.video.currentTime - t) > 2.5 && !(t > tv.video.duration - 1)) tv.video.currentTime = t;
       }
       if (far > 14 && !tv.paused) { tv.video.pause(); tv.paused = true; }
-      else if (far < 12 && tv.paused) { tv.nextSync = 0; tv.video.play().catch(() => {}); tv.paused = false; }
+      else if (far < 12 && tv.paused && !film) { tv.nextSync = 0; tv.video.play().catch(() => {}); tv.paused = false; }
       if (now < tv.next || tv.paused) return;
       tv.next = now + 40;
       const g = tv.ctx, v = tv.video;
@@ -677,6 +685,9 @@ export class Store {
       g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(0, 236, 384, 40);
       g.fillStyle = '#fff'; g.textAlign = 'left'; g.textBaseline = 'middle';
       T.fitText(g, tv.title, 356, 30, '600'); g.fillText(tv.title, 14, 257);
+    } else if (this.serverName) {
+      g.fillStyle = '#ffd21f'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      T.fitText(g, this.serverName, 340, 80); g.fillText(this.serverName, 192, 146, 340);
     } else T.logo(g, 192, 144, 76);
     this.crt(g, now);
     tv.tex.needsUpdate = true;
@@ -769,6 +780,7 @@ export class Store {
     const c = this.controls, fx = -Math.sin(c.yaw), fz = -Math.cos(c.yaw);
     let best = null, dist = 1.9;
     for (const [id, a] of this.people) {
+      if (a.to?.v) continue; // in der eigenen Sammlung, nicht greifbar
       const dx = a.group.position.x - c.x, dz = a.group.position.z - c.z, d = Math.hypot(dx, dz);
       if (d < dist && (d < 0.4 || (dx * fx + dz * fz) / d > 0.55)) { best = id; dist = d; }
     }
@@ -829,7 +841,11 @@ export class Store {
     this.markers.push({ m, y: m.position.y + 0.26, until: performance.now() + 20000 });
   }
   updatePeople(now, dt) {
-    for (const a of this.people.values()) a.update(dt, now);
+    for (const a of this.people.values()) {
+      a.update(dt, now);
+      // Wer im selben Punkt steht, versperrt sonst mit dem Kopf von innen die Sicht
+      a.group.visible = !a.to?.v && Math.hypot(a.group.position.x - this.camera.position.x, a.group.position.z - this.camera.position.z) > 0.32;
+    }
     this.markers = this.markers.filter((k) => {
       k.m.position.y = k.y + Math.abs(Math.sin(now / 260)) * 0.09;
       if (now < k.until) return true;
@@ -1081,9 +1097,20 @@ export class Store {
       const roll = c.floored ? Math.min(1, (3.2 - c.floored) * 4, c.floored * 2) : 0;
       this.camera.rotation.set(c.pitch + Math.sin(now / 19) * shake * 0.05 + roll * 0.5, c.yaw + Math.sin(now / 23) * shake * 0.04, Math.sin(now / 27) * shake * 0.06 + roll * 0.9);
     }
+    // Grossansicht: Kamera direkt vor der Leinwand
+    const big = this.zoom && this.extras.inKino;
+    if (big) {
+      const v = this.extras.view, d = this.camera.position.z = v.z;
+      this.camera.position.set(v.x, v.y, d);
+      this.camera.rotation.set(0, 0, 0);
+      const dist = d - this.extras.screen.position.z, a = this.camera.aspect;
+      this.camera.fov = 2 * Math.atan(Math.max(v.h, v.w / a) / 2 / dist) * 57.2958;
+      this.camera.updateProjectionMatrix();
+    } else if (this.zoomed) this.resize();
+    if (this.zoomed !== big) { this.zoomed = big; this.hooks.onZoom(!!big); }
     this.camera.updateMatrixWorld();
     if (!this.held && !this.tour) {
-      if (c.enabled && !c.floored && (c.locked || c.noLock || c.pad)) {
+      if (c.enabled && !big && !c.floored && (c.locked || c.noLock || c.pad)) {
         const h = this.cast(null);
         this.aimPoster = h && !h.bay ? h.item : null;
         this.aimAt(h, now, dt);

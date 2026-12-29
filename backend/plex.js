@@ -9,7 +9,7 @@ const VERSION = '1.0.0';
 const DEVICE = 'Retro Video Store';
 const PLATFORM = 'Web';
 
-function plexHeaders(clientId, token) {
+export function plexHeaders(clientId, token) {
   const h = {
     'Accept': 'application/json',
     'X-Plex-Product': PRODUCT,
@@ -227,6 +227,14 @@ export async function getLibrary(base, token, clientId) {
           rating: m.audienceRating || m.rating,
           addedAt: it.addedAt,
           duration: it.duration,
+          // Fuer die Sammlerecke; Plex liefert in Listen nur die wichtigsten Namen
+          age: it.contentRating,
+          leaves: it.leafCount,
+          seenLeaves: it.viewedLeafCount,
+          directors: (it.Director || []).map((d) => d.tag),
+          cast: (it.Role || []).map((d) => d.tag),
+          countries: (it.Country || []).map((d) => d.tag),
+          studio: it.studio,
           viewedAt: it.lastViewedAt,
           watched: !!m.watched,
           plexGuid: m.plexGuid,
@@ -267,6 +275,8 @@ export async function getMetadata(base, token, clientId, ratingKey) {
   mapped.roles = (it.Role || []).slice(0, 8).map((r) => r.tag);
   mapped.studio = it.studio;
   mapped.tagline = it.tagline;
+  mapped.viewOffset = it.viewOffset || 0;
+  if (it.type === 'episode') Object.assign(mapped, { show: it.grandparentTitle, season: it.parentIndex, index: it.index, parentKey: it.parentRatingKey });
   return mapped;
 }
 
@@ -306,7 +316,9 @@ export async function getChildren(base, token, clientId, ratingKey) {
     thumb: it.thumb,
     leafCount: it.leafCount,
     viewedLeafCount: it.viewedLeafCount,
-    watched:
+    duration: it.duration,
+    viewOffset: it.viewOffset || 0,
+    watched: it.type === 'episode' ? (it.viewCount || 0) > 0 :
       it.leafCount && it.viewedLeafCount >= it.leafCount && it.leafCount > 0,
     year: it.year,
     summary: it.summary,
@@ -403,6 +415,16 @@ export async function fetchDiscoverImage(token, pathStr, w, h) {
 export async function hasGuid(base, token, clientId, guid) {
   const data = await pmsGet(base, token, clientId, '/library/all', { guid, 'X-Plex-Container-Start': 0, 'X-Plex-Container-Size': 5 });
   return (data?.MediaContainer?.Metadata || []).some((m) => m.guid === guid);
+}
+
+// Fortschritt bzw. "gesehen" im eigenen Konto vermerken
+export async function report(base, token, clientId, ratingKey, seconds, done) {
+  const params = { key: ratingKey, identifier: 'com.plexapp.plugins.library' };
+  if (!done) Object.assign(params, { time: Math.floor(seconds * 1000), state: 'playing' });
+  const url = new URL(`${base}/:/${done ? 'scrobble' : 'progress'}`);
+  for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+  const res = await jfetch(url.toString(), { headers: plexHeaders(clientId, token) });
+  if (!res.ok) throw new Error(`Plex ${res.status}`);
 }
 
 // Suche in der gesamten Plex-Datenbank, nicht nur auf dem eigenen Server.

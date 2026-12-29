@@ -9,7 +9,7 @@ const MAX_PER_ROOM = 32;
 const num = (v, max) => (Number.isFinite(v) ? Math.max(-max, Math.min(max, Math.round(v * 100) / 100)) : 0);
 const key = (v) => (/^\d{1,12}$/.test(String(v ?? '')) ? String(v) : null);
 
-export function attachRooms(server, getSessionBySid, game, getPool) {
+export function attachRooms(server, getSessionBySid, game, getPool, hooks) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 });
   const rooms = new Map(); // serverId -> Map(id -> peer)
 
@@ -71,6 +71,7 @@ export function attachRooms(server, getSessionBySid, game, getPool) {
 
     send(peer, { t: 'hello', id: peer.id, peers: [...room.values()].map((p) => ({ id: p.id, name: p.name, pos: p.pos })) });
     if (room.tv) send(peer, tvState(room));
+    send(peer, hooks.film(roomId));
     send(peer, { t: 'ticket', ...game.ticket(roomId, peer.user) });
     others({ t: 'join', id: peer.id, name });
     room.set(peer.id, peer);
@@ -82,7 +83,7 @@ export function attachRooms(server, getSessionBySid, game, getPool) {
       let m;
       try { m = JSON.parse(data); } catch (_) { return; }
       if (m?.t === 'pos') {
-        peer.pos = { x: num(m.x, 5000), z: num(m.z, 5000), y: num(m.y, 1e4), p: num(m.p, 2), e: num(m.e, 5), l: num(m.l, 3), s: m.s ? 1 : 0, h: key(m.h) };
+        peer.pos = { x: num(m.x, 5000), z: num(m.z, 5000), y: num(m.y, 1e4), p: num(m.p, 2), e: num(m.e, 5), l: num(m.l, 3), s: m.s ? 1 : 0, v: m.v ? 1 : 0, h: key(m.h) };
         others({ t: 'pos', id: peer.id, pos: peer.pos });
       } else if (m?.t === 'wave') others({ t: 'wave', id: peer.id });
       else if (['tv', 'tvlen', 'tvbad'].includes(m?.t)) tvMessage(peer, room, m);
@@ -105,6 +106,7 @@ export function attachRooms(server, getSessionBySid, game, getPool) {
       if (!room.size && rooms.get(roomId) === room) {
         clearTimeout(room.tv?.timer);
         rooms.delete(roomId);
+        hooks.empty(roomId);
       }
     });
   }

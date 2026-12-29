@@ -14,6 +14,8 @@ export class Extras {
     this.curtain(plan.lager.door, { title: 'Vorhang', sub: 'Was da wohl dahinter ist?' }, plan.lager.spawn);
     this.cinema(plan.kino);
     this.storage(plan.lager);
+    this.doorway(plan.archive.door, 'MEINE SAMMLUNG', { title: 'Meine Sammlung', sub: 'Nur für dich: alles, was du schon gesehen hast' }, plan.archive.spawn);
+    this.collection(plan.archive);
     this.arcade(plan.arcade);
     this.cat(plan);
     this.popcorn();
@@ -51,12 +53,15 @@ export class Extras {
     this.hooks.onDoor(to);
   }
   doorway(d, text, item, to) {
-    const b = new Builder(), s = Math.cos(d.ry), z = d.z;
-    b.box(d.x - 0.72, 0, z, d.x + 0.72, 2.2, z + 0.03 * s, '#0b0b12');
-    for (const x of [-0.78, 0.7]) b.box(d.x + x, 0, z, d.x + x + 0.08, 2.24, z + 0.07 * s, '#ffcc1a');
-    b.box(d.x - 0.78, 2.2, z, d.x + 0.78, 2.28, z + 0.07 * s, '#ffcc1a');
-    this.add(b.build(), basic({ vertexColors: true, side: THREE.DoubleSide }), 0, 0, 0, 0, d.parent);
-    this.sign(text, 1.5, 0.4, '#b3182d', '#fff3c4', d.x, 2.52, z + 0.05 * s, d.ry, d.parent);
+    const g = new THREE.Group(), b = new Builder();
+    g.position.set(d.x, 0, d.z);
+    g.rotation.y = d.ry;
+    (d.parent || this.world).add(g);
+    b.box(-0.72, 0, 0, 0.72, 2.2, 0.03, '#0b0b12');
+    for (const x of [-0.78, 0.7]) b.box(x, 0, 0, x + 0.08, 2.24, 0.07, '#ffcc1a');
+    b.box(-0.78, 2.2, 0, 0.78, 2.28, 0.07, '#ffcc1a');
+    this.add(b.build(), basic({ vertexColors: true }), 0, 0, 0, 0, g);
+    this.sign(text, 1.9, 0.4, '#b3182d', '#fff3c4', 0, 2.52, 0.05, 0, g);
     this.door(d, item, to);
   }
   curtain(d, item, to) {
@@ -98,12 +103,15 @@ export class Extras {
     const w = 6.6, h = 3.72, y = 2.4;
     this.add(new THREE.PlaneGeometry(w + 0.3, h + 0.3), basic({ color: '#050508' }), cx, y, r.z0 + 0.03, 0, g);
     const [c, sg] = canvas(1024, 576);
-    sg.fillStyle = '#0b1e58'; sg.fillRect(0, 0, 1024, 576); logo(sg, 512, 270, 170);
+    sg.fillStyle = '#0b1e58'; sg.fillRect(0, 0, 1024, 576);
+    const name = this.store.serverName;
+    if (name) { sg.fillStyle = '#ffd21f'; sg.textAlign = 'center'; sg.textBaseline = 'middle'; fitText(sg, name, 900, 190); sg.fillText(name, 512, 270, 900); } else logo(sg, 512, 270, 170);
     sg.fillStyle = '#fff'; sg.textAlign = 'center'; sg.font = `600 44px ${FONT}`; sg.fillText('Gleich geht es los', 512, 420);
     this.idle = toTexture(c);
     this.screen = this.add(new THREE.PlaneGeometry(w, h), basic({ map: this.idle, toneMapped: false }), cx, y, r.z0 + 0.05, 0, g);
     const store = this.store;
-    this.screen.userData.act = { get item() { return store.tvLabel(); }, run: () => store.nextTrailer(), far: 16 };
+    this.screen.userData.act = { get item() { return store.kino.film ? store.filmLabel() : store.tvLabel(true); }, run: () => this.hooks.onProgram(), far: 16 };
+    this.view = { x: cx, y, z: r.z0 + 4.2, h, w };
     store.targets.push(this.screen);
     // Roter Vorhang links und rechts der Leinwand
     for (const s of [-1, 1]) {
@@ -136,6 +144,24 @@ export class Extras {
     this.doorway({ ...k.exit, parent: g }, 'AUSGANG', { title: 'Ausgang', sub: 'zurück in den Laden' }, k.back);
   }
 
+  // Vor dem Film: Titelkarte mit Countdown
+  curtainText() {
+    const k = this.store.kino, w = Math.ceil(k.waiting()), text = k.film.id + '|' + w;
+    if (text === this.cardText) return;
+    this.cardText = text;
+    if (!this.card) { const [c, g] = canvas(1280, 720); this.card = { g, tex: toTexture(c) }; }
+    const { g, tex } = this.card;
+    g.fillStyle = '#0a0910'; g.fillRect(0, 0, 1280, 720);
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = '#ffd21f'; fitText(g, k.film.title, 1120, 120); g.fillText(k.film.title, 640, 270);
+    g.fillStyle = '#ffffff'; g.font = `600 46px ${FONT}`;
+    if (k.film.sub) g.fillText(k.film.sub, 640, 370, 1120);
+    g.fillStyle = '#b9c0d8'; g.fillText(w > 0 ? `Beginnt in ${w}` : 'Film wird geladen', 640, 480);
+    tex.needsUpdate = true;
+    this.screen.material.map = tex; this.screen.material.needsUpdate = true;
+    this.shown = null;
+  }
+
   // ---------------- Hinterzimmer ----------------
   storage(l) {
     const g = (this.lager = new THREE.Group()), r = l.room, cx = (r.x0 + r.x1) / 2;
@@ -148,8 +174,50 @@ export class Extras {
     this.add(b.build(), basic({ vertexColors: true }), 0, 0, 0, 0, g);
     this.add(new THREE.SphereGeometry(0.07, 14, 10), basic({ color: '#fff3c4' }), cx, 2.28, (r.z0 + r.z1) / 2, 0, g);
     this.add(new THREE.CylinderGeometry(0.008, 0.008, 0.4, 6), basic({ color: '#333' }), cx, 2.5, (r.z0 + r.z1) / 2, 0, g);
-    this.sign('VERGESSENE SCHÄTZE', 2.4, 0.3, '#3b2f1e', '#ffd21f', cx, 2.2, r.z0 + 0.03, 0, g);
+    this.sign('SAMMLERECKE', 2.4, 0.36, '#3b2f1e', '#ffd21f', cx, 2.2, r.z0 + 0.03, 0, g);
     this.curtain({ ...l.exit, parent: g }, { title: 'Vorhang', sub: 'zurück in den Laden' }, l.back);
+  }
+
+  // ---------------- Meine Sammlung ----------------
+  collection(a) {
+    const g = (this.archive = new THREE.Group()), r = a.room, cx = (r.x0 + r.x1) / 2, nf = new Intl.NumberFormat('de');
+    this.world.add(g);
+    const b = this.shell(r, 3.2, { floor: '#5b4632', ceiling: '#d9d2c3', wall: '#27405f' });
+    for (const o of a.gondolas) {
+      const c = o.dept === 'show' ? '#b3182d' : '#0f3fa8';
+      b.box(o.x - 0.42, 0, o.z, o.x + 0.42, 1.79, o.z + 0.035, c);
+      b.box(o.x - 0.42, 0, o.z - o.len - 0.035, o.x + 0.42, 1.79, o.z - o.len, c);
+    }
+    for (const o of a.gondolas) this.sign(o.dept === 'show' ? 'SERIEN' : 'FILME', 0.72, 0.26, o.dept === 'show' ? '#b3182d' : '#0f3fa8', '#ffd21f', o.x, 1.5, o.z + 0.037, 0, g);
+    // Deckenlampen
+    for (let z = r.z1 - 2; z > r.z0 + 0.5; z -= 2.6) for (let x = cx % 1.0 + r.x0 + 1.4; x < r.x1 - 1; x += 2.9) b.box(x - 0.6, 3.15, z - 0.15, x + 0.6, 3.19, z + 0.15, '#fffaf0');
+    this.add(b.build(), basic({ vertexColors: true }), 0, 0, 0, 0, g);
+    // Bilanz: gross an der Rueckwand und auf einer Tafel gleich am Eingang
+    const s = a.stats, pct = (n, all) => (all ? Math.round((n / all) * 100) : 0);
+    const [c, x] = canvas(1536, 768);
+    x.fillStyle = '#12233a'; x.fillRect(0, 0, 1536, 768);
+    x.strokeStyle = '#ffd21f'; x.lineWidth = 10; x.strokeRect(16, 16, 1504, 736);
+    x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = '#ffd21f';
+    x.font = `800 italic 110px ${FONT}`; x.fillText('MEINE SAMMLUNG', 768, 110);
+    const col = (px, n, label, sub, share) => {
+      x.fillStyle = '#ffffff'; x.font = `800 italic 170px ${FONT}`; x.fillText(nf.format(n), px, 300);
+      x.font = `600 58px ${FONT}`; x.fillText(label, px, 412);
+      x.fillStyle = '#b9c9e2'; x.font = `600 42px ${FONT}`; x.fillText(sub, px, 478, 460);
+      if (share == null) return;
+      x.fillStyle = '#2d4668'; x.fillRect(px - 190, 520, 380, 22);
+      x.fillStyle = '#ffd21f'; x.fillRect(px - 190, 520, 380 * Math.min(1, share / 100), 22);
+    };
+    col(290, s.movies, s.movies === 1 ? 'Film' : 'Filme', `${pct(s.movies, s.allMovies)} % von ${nf.format(s.allMovies)}`, pct(s.movies, s.allMovies));
+    col(768, s.shows, s.shows === 1 ? 'Serie' : 'Serien', `${pct(s.shows, s.allShows)} % von ${nf.format(s.allShows)}`, pct(s.shows, s.allShows));
+    col(1246, s.hours, 'Stunden', s.hours < 36 ? 'am Stück geschaut' : `rund ${nf.format(Math.round(s.hours / 24))} Tage am Stück`);
+    x.fillStyle = '#ffffff'; x.font = `600 50px ${FONT}`;
+    x.fillText(s.movies + s.shows + s.started ? `${nf.format(s.episodes)} Folgen gesehen${s.started ? `, ${nf.format(s.started)} ${s.started === 1 ? 'Serie' : 'Serien'} angefangen` : ''}` : 'Hier füllt sich dein Regal, sobald du etwas gesehen hast', 768, 640, 1440);
+    const t = toTexture(c);
+    // Tafel links neben dem Weg, schraeg zum Eingang gedreht
+    this.add(new THREE.PlaneGeometry(2.6, 1.3), basic({ map: t }), cx - 2.0, 1.55, r.z1 - 3.4, 0.5, g);
+    this.add(new THREE.PlaneGeometry(2.6, 1.3), basic({ map: t }), cx, 2.45, r.z0 + 0.03, 0, g);
+    for (const p of [-1.1, 1.1]) this.add(new THREE.CylinderGeometry(0.02, 0.02, 0.9, 8), basic({ color: '#9aa3b5' }), cx - 2.0 + Math.cos(0.5) * p, 0.45, r.z1 - 3.42 - Math.sin(0.5) * p, 0, g);
+    this.doorway({ ...a.exit, parent: g }, 'AUSGANG', { title: 'Ausgang', sub: 'zurück in den Laden' }, a.back);
   }
 
   // ---------------- Quizautomat ----------------
@@ -324,6 +392,7 @@ export class Extras {
     const inside = (r) => p.x > r.x0 - 0.5 && p.x < r.x1 + 0.5 && p.z > r.z0 - 0.5 && p.z < r.z1 + 0.5;
     this.kino.visible = this.inKino = inside(this.plan.kino.room);
     this.lager.visible = this.inLager = inside(this.plan.lager.room);
+    this.archive.visible = this.inArchive = inside(this.plan.archive.room);
   }
   update(now, dt) {
     const c = this.store.controls;
@@ -336,11 +405,15 @@ export class Extras {
       }
     }
     const tv = this.store.tv;
-    const want = tv?.playing && tv.video ? tv.video : null;
+    const kino = this.store.kino;
+    kino.update(now, this.inKino, this.store.tvMuted);
+    const want = kino.film ? (kino.playing && kino.waiting() <= 0 ? kino.video : null) : tv?.playing && tv.video ? tv.video : null;
+    if (this.inKino && kino.film && !want) this.curtainText(now);
+    else if (this.cardText) { this.cardText = null; this.shown = undefined; }
     if (this.inKino && want !== this.shown) {
       this.shown = want;
       if (want && this.film?.image !== want) { this.film?.dispose(); this.film = new THREE.VideoTexture(want); this.film.colorSpace = THREE.SRGBColorSpace; }
-      this.screen.material.map = want ? this.film : this.idle;
+      this.screen.material.map = want ? this.film : this.cardText ? this.card.tex : this.idle;
       this.screen.material.needsUpdate = true;
     }
     if (want && this.inKino && want.videoWidth) {

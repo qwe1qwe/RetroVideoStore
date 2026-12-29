@@ -5,6 +5,7 @@ import { coverUrl } from './covers.js';
 import { Net } from './net.js';
 import { Sound } from './sound.js';
 import { Pad, moveFocus } from './gamepad.js';
+import { Kino, hms } from './kino.js';
 
 const $ = (s) => document.querySelector(s);
 const S = { items: [], byGuid: new Map(), watch: [], guids: new Set(), item: null, panel: null, seen: false };
@@ -41,6 +42,8 @@ function makeStore() {
       // Liefert true, wenn eine Verbindung besteht und der Server uebernimmt
       onTv: (m) => { if (net?.ws?.readyState !== 1) return false; if (m) net.send(m); return true; },
       onDoor: (to) => travel(to),
+      onProgram: () => openPanel('film'),
+      onZoom: (on) => document.body.classList.toggle('zoom', on),
       onQuiz: () => openPanel('quiz'),
       onPet: () => sound.purr(),
       onTicket: (day) => net.send({ t: 'ticket', day }),
@@ -48,7 +51,7 @@ function makeStore() {
       onFrame: (c) => {
         if (!S.inside) return;
         sound.walk(c.walked, c.z < 2.4);
-        net.position(performance.now(), c, S.item?.ratingKey);
+        net.position(performance.now(), c, S.item?.ratingKey, store.extras.inArchive && store.plan.archive.back);
         const now = performance.now();
         pad.update(Math.min(0.05, (now - padLast) / 1000), now);
         padLast = now;
@@ -60,6 +63,12 @@ function makeStore() {
     return false;
   }
   store.sound = sound;
+  store.kino = new Kino({
+    sound,
+    api: (path, body) => post(path, body),
+    onChange: onFilmChange,
+    onFail: (msg) => toast(msg),
+  });
   store.controls.onPunch = () => (labelled?.tv ? store.muteTv() : punch());
   if (store.controls.touch) store.hintKey = '';
   if (store.controls.touch) document.body.classList.add('touch');
@@ -111,6 +120,7 @@ async function showDetail(item) {
   $('#d-people').textContent = '';
   fill(item);
   const link = plexLink(item);
+  $('#d-kino').hidden = !item.ratingKey || item.discover;
   $('#d-plex').hidden = !link;
   if (link) $('#d-plex').href = link;
   const shelf = store.find(item);
@@ -215,7 +225,9 @@ function openPanel(name) {
   $('#p-servers').hidden = name !== 'servers';
   $('#p-quiz').hidden = name !== 'quiz';
   if (name === 'quiz') { $('#quiz-info').textContent = 'Gleich geht es los'; $('#quiz-img').removeAttribute('src'); drawQuiz(); net.send({ t: 'quizjoin' }); return; }
-  if (name === 'servers') drawServers();
+  $('#p-film').hidden = name !== 'film';
+  if (name === 'film') { program = null; drawFilm(); filmSearch(); if (!store.controls.touch && !store.controls.pad && !film()) $('#film-q').focus(); }
+  else if (name === 'servers') drawServers();
   else if (name === 'people') drawPeople();
   else if (name === 'wishes') { $('#wish-q').value = ''; searchWish(); drawWishes(); if (!store.controls.touch) $('#wish-q').focus(); }
   else if (name === 'search') { $('#q').focus(); $('#q').select(); runSearch(); }
@@ -299,6 +311,7 @@ function drawPlan() {
     theme ? node('button', { onclick: to('theme') }, 'Thema der Woche', node('span', { textContent: theme.title })) : '',
     node('button', { onclick: to('fresh') }, 'Neu eingetroffen'), node('button', { onclick: to('best') }, 'Bestbewertet'),
     node('button', { onclick: () => { closePanel(true); travel(kino.spawn); } }, 'Kino'),
+    node('button', { onclick: () => { closePanel(true); travel(store.plan.archive.spawn); } }, 'Meine Sammlung'),
     node('button', { onclick: () => { closePanel(true); travel({ x: store.plan.arcade.x, z: store.plan.arcade.z - 1.6, yaw: Math.PI }); } }, 'Filmquiz')));
   for (const d of depts) {
     box.append(node('h3', { textContent: `${DEPT[d.dept].name}: ${d.total.toLocaleString('de')}` }),
@@ -470,6 +483,7 @@ function startNet() {
     onPunch,
     onTv: (m) => store.setTrailer(m),
     onGame,
+    onFilm: (m) => store.kino.set(m),
     onPop: (p) => { if (p.pos) { store.extras.throwPop({ x: p.pos.x, y: p.pos.e + p.pos.l, z: p.pos.z, yaw: p.pos.y, pitch: p.pos.p }); sound.pop(); } },
     onCount: (n) => {
       if (!$('#roster').hidden) drawRoster(); document.body.classList.toggle('company', n > 1); $('#people-count').textContent = n; if (S.panel === 'people') drawPeople(); },
@@ -552,7 +566,7 @@ function throwPop() {
   nextPop = now + 320;
   store.extras.throwPop({ x: c.x, y: c.eye + c.lift, z: c.z, yaw: c.yaw, pitch: c.pitch });
   sound.pop();
-  net.send({ t: 'pop' });
+  if (!store.extras.inArchive) net.send({ t: 'pop' });
 }
 let quiz = null;
 function onGame(m) {
@@ -615,6 +629,106 @@ setInterval(() => {
   $('#quiz-bar i').style.transform = `scaleX(${left})`;
 }, 100);
 
+// ---------------- Kinoprogramm ----------------
+const post = (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+const film = () => store.kino.film;
+let program = null; // Serie, deren Folgen gerade zur Auswahl stehen
+function onFilmChange(m, old) {
+  if (S.panel === 'film') drawFilm();
+  if (!S.inside) return;
+  if (m.note === 'start') toast(`Im Kino beginnt „${m.title}“${m.sub ? ', ' + m.sub : ''}`);
+  else if (!m.id) { store.zoom = false; if (old && store.extras.inKino) toast('Die Vorführung ist zu Ende'); }
+  else if (store.extras.inKino && m.note === 'pause') toast('Film angehalten');
+}
+const filmControl = (action, value) => post('/api/film/control', { action, value }).catch(() => toast('Das hat nicht geklappt. Bitte noch einmal versuchen.'));
+async function showFilm(k, from = 0) {
+  try {
+    await post('/api/film', { k, from });
+  } catch (e) {
+    toast(e.message === 'not_playable' ? 'Dieser Titel lässt sich nicht vorführen' : 'Plex hat den Film nicht herausgegeben. Bitte noch einmal versuchen.');
+    return;
+  }
+  if (S.item) closeDetail(false);
+  closePanel(true);
+  if (!store.extras.inKino) travel(store.plan.kino.spawn);
+}
+// Angefangen? Dann nachfragen, sonst gleich starten
+function startRow(info, k, title, sub, offset, thumb) {
+  const u = thumb && coverUrl({ thumb }, 200, 300), min = offset > 60000 ? offset / 1000 : 0;
+  return node('li', {}, u ? node('img', { src: u, loading: 'lazy', alt: '' }) : null,
+    node('span', {}, node('b', { textContent: title }), node('small', { textContent: sub })),
+    min ? btn(`Ab ${hms(min)}`, () => showFilm(k, min)) : null, btn(min ? 'Von vorn' : info, () => showFilm(k)));
+}
+async function pickShow(item) {
+  program = item;
+  const box = $('#film-hits');
+  const back = btn('Andere Auswahl', () => { program = null; filmSearch(); });
+  box.replaceChildren(node('li', { className: 'none', textContent: 'Folgen werden geladen' }));
+  try {
+    const { items } = await api('/api/children/' + item.ratingKey);
+    if (program !== item) return;
+    const seasons = items.filter((s) => s.index != null);
+    const list = node('ul', { className: 'wishes' });
+    const open = async (s) => {
+      list.replaceChildren(node('li', { className: 'none', textContent: 'Einen Moment' }));
+      const eps = (await api('/api/children/' + s.ratingKey)).items;
+      list.replaceChildren(...eps.map((e) => startRow('Vorführen', e.ratingKey, `${e.index}. ${e.title}`, [e.duration && Math.round(e.duration / 60000) + ' Min.', e.watched && 'gesehen'].filter(Boolean).join('  ·  '), e.viewOffset)));
+    };
+    const pick = node('select', { onchange: () => open(seasons[pick.value]).catch(() => toast('Folgen konnten nicht geladen werden')) }, ...seasons.map((s, i) => node('option', { value: i, textContent: s.title })));
+    pick.setAttribute('aria-label', 'Staffel');
+    const first = Math.max(0, seasons.findIndex((s) => !s.watched));
+    pick.value = first;
+    box.replaceChildren(node('li', {}, node('span', {}, node('b', { textContent: item.title })), pick, back), node('li', { className: 'full' }, list));
+    if (seasons[first]) await open(seasons[first]);
+  } catch (_) {
+    if (program === item) box.replaceChildren(node('li', { className: 'none', textContent: 'Die Folgen konnten nicht geladen werden.' }), node('li', {}, back));
+  }
+}
+async function pickMovie(item) {
+  const full = await api('/api/metadata/' + item.ratingKey).catch(() => ({}));
+  if (!(full.viewOffset > 60000)) { showFilm(item.ratingKey); return; }
+  $('#film-hits').replaceChildren(startRow('Vorführen', item.ratingKey, item.title, 'Du hast hier schon angefangen', full.viewOffset, item.thumb));
+}
+const pickFilm = (it) => (it.type === 'show' ? pickShow(it) : pickMovie(it));
+function filmSearch() {
+  const q = norm($('#film-q').value.trim());
+  program = null;
+  if (q.length < 2) { $('#film-hits').replaceChildren(); return; }
+  const hits = S.items.filter((it) => (it.norm ??= norm(it.title)).includes(q)).sort((a, b) => a.norm.indexOf(q) - b.norm.indexOf(q) || a.title.localeCompare(b.title, 'de')).slice(0, 12);
+  $('#film-hits').replaceChildren(...(hits.length ? hits.map((it) => {
+    const u = coverUrl(it, 200, 300);
+    return node('li', {}, u ? node('img', { src: u, loading: 'lazy', alt: '' }) : node('span', { className: 'ph' }),
+      node('span', {}, node('b', { textContent: it.title }), node('small', { textContent: [it.year, it.type === 'show' ? 'Serie' : 'Film'].filter(Boolean).join('  ·  ') })),
+      btn(it.type === 'show' ? 'Folge wählen' : 'Vorführen', () => pickFilm(it)));
+  }) : [node('li', { className: 'none', textContent: 'Diesen Titel gibt es in deiner Bibliothek nicht.' })]));
+}
+function drawFilm() {
+  const f = film();
+  $('#film-now').hidden = !f;
+  $('#film-trailer').hidden = !!f;
+  $('#film-zoom').hidden = !store.extras.inKino;
+  $('#film-pick').textContent = f ? 'Etwas anderes zeigen' : 'Was wollt ihr sehen?';
+  if (!f) return;
+  $('#film-title').textContent = f.title;
+  $('#film-sub').textContent = [f.sub, `ausgesucht von ${f.by}`].filter(Boolean).join('  ·  ');
+  $('#film-play').textContent = f.paused ? 'Weiter' : 'Pause';
+  $('#film-seek').max = Math.floor(f.d);
+  filmTime();
+}
+let seeking = false;
+function filmTime() {
+  const f = film();
+  if (!f) return;
+  if (!seeking) $('#film-seek').value = store.kino.clock();
+  $('#film-time').textContent = `${hms(seeking ? +$('#film-seek').value : store.kino.clock())} von ${hms(f.d)}`;
+}
+setInterval(() => { if (S.panel === 'film') filmTime(); }, 500);
+function toggleZoom() {
+  if (!store.extras.inKino) return;
+  store.zoom = !store.zoom;
+  if (store.zoom) toast(store.controls.touch ? 'Tippen beendet die Großansicht' : store.controls.pad ? 'B beendet die Großansicht' : 'Z oder Esc beendet die Großansicht');
+}
+
 // ---------------- Controller ----------------
 let padLast = 0;
 function usePad(on) {
@@ -646,7 +760,7 @@ const pad = new Pad({
 function padWalk(b) {
   const c = store.controls;
   ({
-    a: () => store.pick(null), b: () => c.toggleDuck(), x: () => (labelled?.tv ? store.muteTv() : c.jump()), y: () => openPanel('plan'),
+    a: () => store.pick(null), b: () => (store.zoom ? (store.zoom = false) : c.toggleDuck()), x: () => (labelled?.tv ? store.muteTv() : c.jump()), y: () => openPanel('plan'),
     rt: punch, r3: throwPop, lb: wave, rb: () => pointAt(store.hover?.item), back: goToPoint,
     start: () => showPadHelp($('#padhelp').hidden),
     up: () => openPanel('plan'), left: goToWatchlist, right: () => openPanel('people'), down: () => openPanel('wishes'),
@@ -668,7 +782,7 @@ function drawRoster() {
     node('li', {}, node('b', { textContent: S.me }), node('span', { textContent: 'du' })),
     ...all.map((p) => {
       const item = S.byKey.get(p.pos?.h);
-      return node('li', {}, node('b', { textContent: p.name }), node('span', { textContent: item ? `schaut sich „${item.title}“ an` : 'stöbert' }));
+      return node('li', {}, node('b', { textContent: p.name }), node('span', { textContent: p.pos?.v ? 'in der eigenen Sammlung' : item ? `schaut sich „${item.title}“ an` : 'stöbert' }));
     })));
 }
 let rosterT;
@@ -684,8 +798,8 @@ function drawPeople() {
   const list = [...net.peers.values()];
   $('#people').replaceChildren(...(list.length ? list.map((p) => {
     const item = S.byKey.get(p.pos?.h);
-    return node('li', {}, node('span', {}, node('b', { textContent: p.name }), node('small', { textContent: item ? `schaut sich „${item.title}“ an` : 'stöbert' })),
-      node('button', { className: 'btn', textContent: 'Hingehen', disabled: !p.pos, onclick: () => goToPerson(p) }));
+    return node('li', {}, node('span', {}, node('b', { textContent: p.name }), node('small', { textContent: p.pos?.v ? 'in der eigenen Sammlung' : item ? `schaut sich „${item.title}“ an` : 'stöbert' })),
+      node('button', { className: 'btn', textContent: 'Hingehen', disabled: !p.pos || !!p.pos.v, onclick: () => goToPerson(p) }));
   }) : [node('li', { className: 'none', textContent: 'Gerade bist nur du hier. Wer sich mit Zugriff auf denselben Plex-Server anmeldet, taucht im Laden auf.' })]));
 }
 // Neben die Person stellen, auf einen freien Platz, Blick zu ihr
@@ -764,6 +878,24 @@ function toggleSound() { $('#sound span').textContent = sound.toggle() ? 'Ton an
 $('#sound span').textContent = sound.on ? 'Ton an' : 'Ton aus';
 $('#sound').onclick = toggleSound;
 $('#wish-q').addEventListener('input', searchWish);
+$('#film-q').addEventListener('input', filmSearch);
+$('#film-play').onclick = () => filmControl(film()?.paused ? 'play' : 'pause');
+$('#film-back').onclick = () => filmControl('seek', store.kino.clock() - 30);
+$('#film-fwd').onclick = () => filmControl('seek', store.kino.clock() + 30);
+$('#film-stop').onclick = () => filmControl('stop');
+$('#film-seek').addEventListener('input', () => { seeking = true; filmTime(); });
+$('#film-seek').addEventListener('change', () => { filmControl('seek', +$('#film-seek').value); setTimeout(() => { seeking = false; }, 600); });
+$('#film-zoom').onclick = () => { closePanel(true); store.zoom = false; toggleZoom(); };
+$('#film-next').onclick = () => { closePanel(true); store.nextTrailer(); };
+$('#d-kino').onclick = () => {
+  const it = S.item;
+  closeDetail(false);
+  openPanel('film');
+  $('#film-q').value = it.title;
+  filmSearch();
+  pickFilm(it);
+};
+$('#view').addEventListener('pointerdown', () => { if (store?.controls.touch && store.zoom) store.zoom = false; });
 $('#wish-go').onclick = () => { closePanel(true); travel(store.boardSpot); };
 $('#wave').onclick = () => { closePanel(true); wave(); };
 $('#point').onclick = goToPoint;
@@ -825,6 +957,7 @@ addEventListener('keydown', (e) => {
     if (e.code !== 'KeyE' || !store.controls.enabled) return;
     e.preventDefault();
   }
+  if (e.key === 'Escape' && store.zoom) { store.zoom = false; return; }
   if (e.key === 'Escape' && store.controls.locked) { store.controls.unlock(); return; } // im Vollbild kommt Esc bei uns an
   if (e.key === 'Escape') { if (S.panel) closePanel(false); else closeDetail(false); return; }
   if (e.target.closest?.('input')) return;
@@ -836,6 +969,8 @@ addEventListener('keydown', (e) => {
   else if (k === 'm' && !e.repeat) goToWatchlist();
   else if (k === 'b' && !e.repeat) { e.preventDefault(); S.panel ? closePanel(true) : openPanel('wishes'); }
   else if (k === 'n' && !e.repeat) toggleSound();
+  else if (k === 'k' && !e.repeat) { e.preventDefault(); S.panel ? closePanel(true) : openPanel('film'); }
+  else if (k === 'z' && !e.repeat && !S.panel && !S.item) toggleZoom();
   else if (k === 'p' && !e.repeat) S.panel ? closePanel(true) : openPanel('people');
   else if (k === 'g' && !e.repeat) goToPoint();
   else if (k === 'u' && !e.repeat && !S.item && !S.panel) store.muteTv();

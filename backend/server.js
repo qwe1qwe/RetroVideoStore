@@ -9,6 +9,7 @@ import { Readable } from 'node:stream';
 import * as plex from './plex.js';
 import { attachRooms } from './rooms.js';
 import { Game } from './game.js';
+import { Films } from './film.js';
 import { Wishes, displayName } from './wishes.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -449,6 +450,39 @@ app.get('/api/search', async (req, res) => {
   }
 });
 
+// ---------- Kino ----------
+const films = new Films({ clientId: CLIENT_ID, tell: (room, msg) => rooms.tell(room, msg) });
+app.post('/api/film', async (req, res) => {
+  const sess = requireServer(req, res);
+  if (!sess) return;
+  const { k, from } = req.body || {};
+  if (!/^\d{1,12}$/.test(String(k))) return res.status(400).json({ error: 'invalid' });
+  try {
+    if (!(await films.start(roomOf(sess.s), sess.s, k, from, displayName(sess.s.user)))) return res.status(404).json({ error: 'not_playable' });
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(502).json({ error: String(e.message || e) });
+  }
+});
+app.post('/api/film/control', (req, res) => {
+  const sess = requireServer(req, res);
+  if (!sess) return;
+  res.json({ ok: films.control(roomOf(sess.s), req.body?.action, Number(req.body?.value)) });
+});
+// Jeder Zuschauer meldet seinen Stand fuers eigene Plex-Konto
+app.post('/api/film/progress', async (req, res) => {
+  const sess = requireServer(req, res);
+  if (!sess) return;
+  const f = films.state(roomOf(sess.s)), t = Number(req.body?.time);
+  if (!f.id || f.k !== String(req.body?.k) || !(t >= 0)) return res.json({ ok: false });
+  await plex.report(sess.s.serverBase, sess.s.serverToken, CLIENT_ID, f.k, t, t > f.d * 0.92).catch(() => {});
+  res.json({ ok: true });
+});
+app.get('/api/kino/:id/*', (req, res) => {
+  const sess = requireServer(req, res);
+  if (sess) films.stream(roomOf(sess.s), sess.s, req.params.id, req.params[0], res);
+});
+
 // Verpixeltes Cover der laufenden Quizrunde
 app.get('/api/quiz/:q', async (req, res) => {
   const sess = requireServer(req, res);
@@ -550,4 +584,8 @@ const server = app.listen(PORT, () => {
   if (FORCED_SERVER_URL) console.log(`Erzwungene Plex-URL: ${FORCED_SERVER_URL}`);
 });
 
-const rooms = attachRooms(server, (sid) => sessions[sid], game, (s) => quizPools.get(s.serverBase + '|' + s.serverToken));
+const rooms = attachRooms(server, (sid) => sessions[sid], game, (s) => quizPools.get(s.serverBase + '|' + s.serverToken), {
+  film: (room) => films.state(room),
+  // Laden leer: Vorfuehrung nach kurzer Schonfrist beenden (Neuladen soll sie nicht abbrechen)
+  empty: (room) => setTimeout(() => { if (!rooms.count(room)) films.stop(room); }, 60000).unref(),
+});
