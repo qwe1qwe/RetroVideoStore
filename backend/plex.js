@@ -90,19 +90,27 @@ export async function pickConnection(server, clientId) {
     const score = (c) => (c.local ? 0 : c.relay ? 2 : 1);
     return score(a) - score(b);
   });
-  for (const c of conns) {
-    try {
-      const res = await jfetch(
-        `${c.uri}/identity`,
-        { headers: plexHeaders(clientId, server.accessToken) },
-        4000
-      );
-      if (res.ok) return { uri: c.uri, token: server.accessToken };
-    } catch (_) {
-      /* naechste Verbindung testen */
-    }
+  // Alle gleichzeitig testen (sonst bis zu 4 s Wartezeit je toter Adresse),
+  // genommen wird die erste erreichbare in obiger Reihenfolge.
+  const tests = conns.map((c) =>
+    jfetch(`${c.uri}/identity`, { headers: plexHeaders(clientId, server.accessToken) }, 4000)
+      .then((res) => res.ok)
+      .catch(() => false)
+  );
+  for (let i = 0; i < conns.length; i++) {
+    if (await tests[i]) return { uri: conns[i].uri, token: server.accessToken };
   }
   return null;
+}
+
+// Eindeutige ID des Servers hinter einer URL (entspricht clientIdentifier in resources).
+export async function getServerId(base, clientId) {
+  try {
+    const res = await jfetch(`${base}/identity`, { headers: plexHeaders(clientId) }, 4000);
+    return (await res.json())?.MediaContainer?.machineIdentifier || null;
+  } catch (_) {
+    return null;
+  }
 }
 
 // ---------- Bibliothek ----------
@@ -233,81 +241,52 @@ export async function getChildren(base, token, clientId, ratingKey) {
   return { title: mc.title2, items };
 }
 
-// Bild-Transcode-URL des PMS (wird vom Backend geproxyt).
-export function imageUrl(base, token, path, w, h) {
-  const inner = encodeURIComponent(`${path}?X-Plex-Token=${token}`);
-  const u = new URL(base + '/photo/:/transcode');
-  u.searchParams.set('width', w);
-  u.searchParams.set('height', h);
-  u.searchParams.set('minSize', '1');
-  u.searchParams.set('upscale', '1');
-  u.searchParams.set('url', `${path}`);
-  u.searchParams.set('X-Plex-Token', token);
-  return u.toString();
-}
-
 // ---------- Watchlist (Plex Discover) ----------
 
-export async function getWatchlist(clientId, token) {
-  const guids = new Set();
-  let start = 0;
-  const size = 300;
-  for (let i = 0; i < 20; i++) {
+// Laedt alle Seiten der Watchlist. Plex begrenzt die Seitengroesse und hat das Limit
+// schon geaendert (Antwort dann 400) -> in dem Fall mit kleineren Seiten weitermachen.
+async function fetchWatchlist(clientId, token) {
+  const all = [];
+  let size = 100;
+  for (;;) {
     const url = new URL(`${DISCOVER}/library/sections/watchlist/all`);
-    url.searchParams.set('X-Plex-Container-Start', start);
+    url.searchParams.set('X-Plex-Container-Start', all.length);
     url.searchParams.set('X-Plex-Container-Size', size);
-    const res = await jfetch(url.toString(), {
-      headers: plexHeaders(clientId, token),
-    });
-    if (!res.ok) break;
-    const data = await res.json();
-    const items = data?.MediaContainer?.Metadata || [];
-    for (const it of items) {
-      if (it.guid) guids.add(it.guid);
+    url.searchParams.set('includeGuids', 1);
+    const res = await jfetch(url.toString(), { headers: plexHeaders(clientId, token) });
+    if (res.status === 400 && size > 10) {
+      size = Math.max(10, Math.floor(size / 2));
+      continue;
     }
-    const total = data?.MediaContainer?.totalSize ?? items.length;
-    start += size;
-    if (start >= total || items.length === 0) break;
+    if (!res.ok) throw new Error(`Merkliste laden fehlgeschlagen: ${res.status}`);
+    const mc = (await res.json())?.MediaContainer || {};
+    const items = mc.Metadata || [];
+    all.push(...items);
+    if (!items.length || all.length >= (mc.totalSize ?? all.length)) return all;
   }
-  return guids;
+}
+
+export async function getWatchlist(clientId, token) {
+  const items = await fetchWatchlist(clientId, token);
+  return new Set(items.map((it) => it.guid).filter(Boolean));
 }
 
 // Volle Watchlist-Items (fuer den Merklisten-Raum) inkl. Discover-Thumb.
 export async function getWatchlistItems(clientId, token) {
-  const out = [];
-  let start = 0;
-  const size = 300;
-  for (let i = 0; i < 20; i++) {
-    const url = new URL(`${DISCOVER}/library/sections/watchlist/all`);
-    url.searchParams.set('X-Plex-Container-Start', start);
-    url.searchParams.set('X-Plex-Container-Size', size);
-    url.searchParams.set('includeGuids', 1);
-    const res = await jfetch(url.toString(), {
-      headers: plexHeaders(clientId, token),
-    });
-    if (!res.ok) break;
-    const data = await res.json();
-    const items = data?.MediaContainer?.Metadata || [];
-    for (const it of items) {
-      out.push({
-        title: it.title,
-        year: it.year,
-        type: it.type,
-        thumb: it.thumb || null,
-        art: it.art || null,
-        summary: it.summary,
-        rating: it.rating,
-        audienceRating: it.audienceRating,
-        plexGuid: it.guid,
-        onWatchlist: true,
-        discover: true,
-      });
-    }
-    const total = data?.MediaContainer?.totalSize ?? items.length;
-    start += size;
-    if (start >= total || items.length === 0) break;
-  }
-  return out;
+  const items = await fetchWatchlist(clientId, token);
+  return items.map((it) => ({
+    title: it.title,
+    year: it.year,
+    type: it.type,
+    thumb: it.thumb || null,
+    art: it.art || null,
+    summary: it.summary,
+    rating: it.rating,
+    audienceRating: it.audienceRating,
+    plexGuid: it.guid,
+    onWatchlist: true,
+    discover: true,
+  }));
 }
 
 // Globale Suche ueber Plex-Hubs des eigenen Servers.
@@ -326,15 +305,24 @@ export async function searchHub(base, token, clientId, query) {
   return items;
 }
 
-// Discover-Bild-URL (Account-Token).
+// Discover-Bilder: volle URLs ueber den oeffentlichen Plex-Bilddienst (ohne Token),
+// relative Pfade ueber den Metadaten-Dienst mit Account-Token.
 export async function fetchDiscoverImage(token, pathStr, w, h) {
-  const url = new URL('https://metadata.provider.plex.tv/photo/:/transcode');
-  url.searchParams.set('width', w);
-  url.searchParams.set('height', h);
-  url.searchParams.set('minSize', '1');
-  url.searchParams.set('upscale', '1');
-  url.searchParams.set('url', pathStr);
-  url.searchParams.set('X-Plex-Token', token);
+  let url;
+  if (/^https?:\/\//.test(pathStr)) {
+    url = new URL('https://images.plex.tv/photo');
+    url.searchParams.set('size', w <= 360 ? 'medium-360' : 'large-1280');
+    url.searchParams.set('scale', '1');
+    url.searchParams.set('url', pathStr);
+  } else {
+    url = new URL('https://metadata.provider.plex.tv/photo/:/transcode');
+    url.searchParams.set('width', w);
+    url.searchParams.set('height', h);
+    url.searchParams.set('minSize', '1');
+    url.searchParams.set('upscale', '1');
+    url.searchParams.set('url', pathStr);
+    url.searchParams.set('X-Plex-Token', token);
+  }
   return jfetch(url.toString(), {}, 12000);
 }
 

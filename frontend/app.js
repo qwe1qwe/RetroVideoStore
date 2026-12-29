@@ -9,9 +9,11 @@ const S = {
   watchlist: new Set(),
   wlCount: 0,
   current: null, // aktuell im Modal
+  searching: false, // Suchergebnis statt Raum sichtbar
 };
+let renderId = 0; // laufende Szene; veraltete Antworten werden verworfen
 
-const PER_SHELF = 8; // Cover pro Regalbrett
+const PER_SHELF = 8; // Cover pro Regalbrett (Minimum, breiter wenn die Hoehe nicht reicht)
 const BATCH = 24; // Nachladegroesse pro Aisle
 
 // ---------------- API ----------------
@@ -84,6 +86,7 @@ const aisleObserver = new IntersectionObserver(
 function coverEl(item, opts = {}) {
   const c = el('div', 'cover');
   if (item.watched) c.classList.add('watched');
+  if (item.plexGuid) c.dataset.guid = item.plexGuid;
   const thumbSrc = item.discover ? 'discover' : null;
   const url = imgUrl(item.thumb, 160, 240, thumbSrc);
   if (url) { c.dataset.img = url; imgObserver.observe(c); }
@@ -103,17 +106,44 @@ function onWatchlist(item) {
   return item.plexGuid ? S.watchlist.has(item.plexGuid) : false;
 }
 
+// Stern auf allen sichtbaren Covern eines Titels nachziehen.
+function refreshStars(guid) {
+  const on = S.watchlist.has(guid);
+  document.querySelectorAll(`.cover[data-guid="${CSS.escape(guid)}"]`).forEach((c) => {
+    const dot = c.querySelector('.wl-dot');
+    if (on && !dot) c.appendChild(el('span', 'wl-dot', '★'));
+    else if (!on && dot) dot.remove();
+  });
+}
+
+// Wie viele Regalbretter passen uebereinander? Der Store scrollt nur horizontal,
+// zu hohe Regale wuerden oben aus dem Bild ragen.
+function maxShelves(big) {
+  const store = $('#store');
+  const coverH = parseFloat(getComputedStyle(store).getPropertyValue(big ? '--cover-h-big' : '--cover-h'));
+  const free = store.clientHeight - 230; // Decke, Gang-Schild, Fusszeile, Boden
+  return Math.max(1, Math.min(4, Math.floor(free / (coverH + 26))));
+}
+
 // Verteilt Cover auf Regalbretter.
 function shelfUnit(items, opts = {}) {
   const unit = el('div', 'shelf-unit');
-  for (let i = 0; i < items.length; i += PER_SHELF) {
+  unit._relayout = () => fillShelves(unit, items, opts);
+  unit._relayout();
+  return unit;
+}
+function fillShelves(unit, items, opts) {
+  const rows = maxShelves(opts.big);
+  if (unit._rows === rows) return;
+  unit._rows = rows;
+  unit.innerHTML = '';
+  const perShelf = Math.max(opts.perShelf || PER_SHELF, Math.ceil(items.length / rows));
+  for (let i = 0; i < items.length; i += perShelf) {
     const shelf = el('div', 'shelf');
-    const row = items.slice(i, i + PER_SHELF);
-    row.forEach((it, idx) => shelf.appendChild(coverEl(it, opts.rankStart != null ? { rank: '#' + (opts.rankStart + i + idx + 1) } : {})));
+    items.slice(i, i + perShelf).forEach((it, idx) => shelf.appendChild(coverEl(it, opts.ranked ? { rank: '#' + (i + idx + 1) } : {})));
     unit.appendChild(shelf);
     unit.appendChild(el('div', 'shelf-pad'));
   }
-  return unit;
 }
 
 // ---------------- Aisle ----------------
@@ -130,31 +160,33 @@ function genreAisle(sectionKey, genre, signClass) {
   body.appendChild(el('div', 'aisle-count', '…'));
   let offset = 0;
   let total = 0;
-  const current = [];
+  let loading = false;
+  const units = el('div', 'aisle-units'); // jede Ladung kommt rechts als neues Regal dazu
 
   async function loadMore() {
-    const countNode = body.querySelector('.aisle-count');
+    if (loading) return;
+    loading = true;
     try {
       const data = await api(`/api/sections/${sectionKey}/items?genre=${encodeURIComponent(genre.key)}&start=${offset}&size=${BATCH}`);
       total = data.total;
       offset += data.items.length;
-      current.push(...data.items);
-      renderBody();
+      if (data.items.length) units.appendChild(shelfUnit(data.items));
+      renderFoot(`${offset} von ${total}`, data.items.length && offset < total ? '+ weitere laden' : null);
     } catch (e) {
-      if (countNode) countNode.textContent = 'Fehler beim Laden';
+      renderFoot('Fehler beim Laden', 'Erneut versuchen');
+    } finally {
+      loading = false;
     }
   }
-  function renderBody() {
-    body.innerHTML = '';
-    body.appendChild(shelfUnit(current));
+  function renderFoot(text, action) {
     const foot = el('div', 'aisle-foot');
-    foot.appendChild(el('div', 'aisle-count', `${current.length} von ${total}`));
-    if (offset < total) {
-      const more = el('button', 'aisle-more', '+ weitere laden');
+    foot.appendChild(el('div', 'aisle-count', text));
+    if (action) {
+      const more = el('button', 'aisle-more', action);
       more.addEventListener('click', loadMore);
       foot.appendChild(more);
     }
-    body.appendChild(foot);
+    body.replaceChildren(units, foot);
   }
 
   aisle._load = loadMore;
@@ -186,18 +218,20 @@ function posterPillar(item) {
 
 // ---------------- Szenen ----------------
 async function renderSection(sectionKey, kind) {
+  const id = ++renderId;
   const aisles = $('#aisles');
   aisles.innerHTML = '';
   showLoading(true);
   try {
     // Bestseller-Endcap (nach Bewertung)
     const best = await api(`/api/sections/${sectionKey}/items?sort=audienceRating:desc&size=10`);
+    if (id !== renderId) return;
     showLoading(false);
 
     const endcap = el('div', 'aisle endcap');
     endcap.appendChild(el('div', 'aisle-sign pink', kind === 'show' ? '★ Bestseller Serien' : '★ Bestseller'));
     const ebody = el('div', 'aisle-body');
-    ebody.appendChild(shelfUnit(best.items.slice(0, 10), { rankStart: 0 }));
+    ebody.appendChild(shelfUnit(best.items.slice(0, 10), { ranked: true, big: true, perShelf: 5 }));
     endcap.appendChild(ebody);
     aisles.appendChild(endcap);
 
@@ -208,6 +242,7 @@ async function renderSection(sectionKey, kind) {
 
     // Genre-Aisles
     const genres = await api(`/api/sections/${sectionKey}/genres`).catch(() => []);
+    if (id !== renderId) return;
     const signClasses = ['', 'pink', 'yellow'];
     if (!genres.length) {
       // kein Genre -> ein grosses Regal "Alle"
@@ -226,34 +261,38 @@ async function renderSection(sectionKey, kind) {
     $('#scroll-hint').classList.remove('hidden');
     setTimeout(() => $('#scroll-hint').classList.add('hidden'), 4000);
   } catch (e) {
+    if (id !== renderId) return;
     showLoading(false);
     aisles.innerHTML = '';
-    aisles.appendChild(el('div', 'aisle-count', 'Fehler: ' + (e.body?.error || e.message)));
+    aisles.appendChild(el('div', 'aisle-count', 'Fehler: ' + escapeHtml(e.body?.error || e.message)));
   }
 }
 
 async function renderWatchlist() {
+  const id = ++renderId;
   const aisles = $('#aisles');
   aisles.innerHTML = '';
   showLoading(true);
   try {
     const data = await api('/api/watchlist/items');
+    if (id !== renderId) return;
     S.watchlist = new Set(data.items.map((i) => i.plexGuid).filter(Boolean));
     updateWlCount();
     showLoading(false);
     const { aisle, body } = makeAisle('⭐ Meine Merkliste', 'yellow');
-    aisle.classList.add('endcap');
+    aisle.classList.add('endcap', 'wide');
     if (!data.items.length) {
       body.appendChild(el('div', 'aisle-count', 'Noch nichts auf der Merkliste.'));
     } else {
-      body.appendChild(shelfUnit(data.items));
+      body.appendChild(shelfUnit(data.items, { big: true }));
       body.appendChild(el('div', 'aisle-count', data.items.length + ' Titel'));
     }
     aisles.appendChild(aisle);
   } catch (e) {
+    if (id !== renderId) return;
     showLoading(false);
     aisles.innerHTML = '';
-    aisles.appendChild(el('div', 'aisle-count', 'Fehler: ' + (e.body?.error || e.message)));
+    aisles.appendChild(el('div', 'aisle-count', 'Fehler: ' + escapeHtml(e.body?.error || e.message)));
   }
 }
 
@@ -261,15 +300,21 @@ let searchT;
 async function doSearch(q) {
   const aisles = $('#aisles');
   if (!q.trim()) { switchView(S.view, true); return; }
+  const id = ++renderId;
+  S.searching = true;
+  showLoading(false);
   aisles.innerHTML = '';
+  $('#store').scrollLeft = 0;
   try {
     const data = await api('/api/search?q=' + encodeURIComponent(q));
+    if (id !== renderId) return;
     const { aisle, body } = makeAisle('🔍 "' + q + '"', 'pink');
-    aisle.classList.add('endcap');
+    aisle.classList.add('endcap', 'wide');
     if (!data.items.length) body.appendChild(el('div', 'aisle-count', 'Keine Treffer.'));
-    else body.appendChild(shelfUnit(data.items));
+    else body.appendChild(shelfUnit(data.items, { big: true }));
     aisles.appendChild(aisle);
   } catch (e) {
+    if (id !== renderId) return;
     aisles.appendChild(el('div', 'aisle-count', 'Suche fehlgeschlagen.'));
   }
 }
@@ -286,8 +331,10 @@ function showLoading(on) { $('#loading').classList.toggle('hidden', !on); }
 
 // ---------------- View-Wechsel ----------------
 function switchView(view, force) {
-  if (view === S.view && !force) return;
+  if (view === S.view && !force && !S.searching) return;
+  clearTimeout(searchT);
   S.view = view;
+  S.searching = false;
   document.querySelectorAll('.nav-tab').forEach((t) => t.classList.toggle('active', t.dataset.view === view));
   $('#store').scrollLeft = 0;
   $('#search').value = '';
@@ -321,7 +368,8 @@ async function openModal(item) {
   // Volle Metadaten nachladen (nur fuer eigene Bibliothek, nicht Discover)
   let full = item;
   if (!item.discover && item.ratingKey) {
-    try { full = await api('/api/metadata/' + item.ratingKey); S.current = full; } catch (_) {}
+    try { full = await api('/api/metadata/' + item.ratingKey); } catch (_) {}
+    if (S.current !== item) return; // inzwischen geschlossen oder anderer Titel offen
   }
   renderModalMeta(full);
 
@@ -344,7 +392,7 @@ function renderModalMeta(full) {
   badges.innerHTML = '';
   const rat = full.audienceRating || full.rating;
   if (rat) badges.appendChild(el('span', 'chip rating', '★ ' + Number(rat).toFixed(1)));
-  (full.genres || []).slice(0, 4).forEach((g) => badges.appendChild(el('span', 'chip', g)));
+  (full.genres || []).slice(0, 4).forEach((g) => badges.appendChild(el('span', 'chip', escapeHtml(g))));
   if (full.watched) badges.appendChild(el('span', 'chip watched', '✓ gesehen'));
 }
 
@@ -354,6 +402,7 @@ async function loadSeasons(ratingKey) {
   box.innerHTML = '<div class="aisle-count">Lade Staffeln…</div>';
   try {
     const data = await api('/api/children/' + ratingKey);
+    if (S.current?.ratingKey !== ratingKey) return;
     box.innerHTML = '';
     data.items.forEach((se) => {
       const s = el('div', 'season' + (se.watched ? ' watched' : ''));
@@ -362,7 +411,7 @@ async function loadSeasons(ratingKey) {
       if (u) sbox.style.backgroundImage = `url("${u}")`;
       if (se.watched) sbox.appendChild(el('span', 'scheck', '✓'));
       s.appendChild(sbox);
-      s.appendChild(el('div', 'slabel', se.title));
+      s.appendChild(el('div', 'slabel', escapeHtml(se.title || '')));
       box.appendChild(s);
     });
     if (!data.items.length) box.innerHTML = '<div class="aisle-count">Keine Staffeln gefunden.</div>';
@@ -393,13 +442,13 @@ async function toggleWatchlist(item) {
     if (add) S.watchlist.add(item.plexGuid);
     else S.watchlist.delete(item.plexGuid);
     item.onWatchlist = add;
-    updateWlButton(item);
+    refreshStars(item.plexGuid);
     updateWlCount();
     toast(add ? 'Zur Merkliste hinzugefügt' : 'Von Merkliste entfernt');
   } catch (e) {
     toast('Watchlist-Fehler: ' + (e.body?.error || e.status));
   } finally {
-    btn.disabled = false;
+    if (S.current === item) updateWlButton(item);
   }
 }
 function closeModal() { $('#modal').classList.add('hidden'); S.current = null; }
@@ -427,13 +476,19 @@ async function startLogin() {
   btn.disabled = true;
   const status = $('#login-status');
   status.textContent = 'Öffne Plex-Anmeldung…';
+  // Fenster direkt im Klick oeffnen, nach dem await blocken es manche Browser als Popup
+  const win = window.open('', 'plexauth', 'width=600,height=720');
   try {
     const pin = await api('/api/auth/pin', { method: 'POST' });
-    const win = window.open(pin.authUrl, 'plexauth', 'width=600,height=720');
-    status.innerHTML = 'Melde dich im Plex-Fenster an…<br>(Code: <b>' + pin.code + '</b>)';
+    if (win) win.location.href = pin.authUrl;
+    status.innerHTML = 'Melde dich im Plex-Fenster an…<br><a target="_blank" rel="noopener">Kein Fenster offen? Hier klicken.</a>';
+    status.querySelector('a').href = pin.authUrl;
     const started = Date.now();
+    let busy = false;
     const poll = setInterval(async () => {
+      if (busy) return; // vorige Abfrage laeuft noch (Server-Suche kann dauern)
       if (Date.now() - started > 1000 * 60 * 5) { clearInterval(poll); status.textContent = 'Zeitüberschreitung. Bitte erneut versuchen.'; btn.disabled = false; return; }
+      busy = true;
       try {
         const r = await api('/api/auth/check?id=' + pin.id);
         if (r.authorized) {
@@ -447,9 +502,13 @@ async function startLogin() {
           const st = await api('/api/state');
           enterStore(st);
         }
-      } catch (_) {}
+      } catch (_) {
+      } finally {
+        busy = false;
+      }
     }, 2000);
   } catch (e) {
+    if (win) win.close();
     status.textContent = 'Fehler: ' + (e.body?.error || e.message);
     btn.disabled = false;
   }
@@ -464,7 +523,7 @@ async function enterStore(st) {
   try {
     // Watchlist + Sektionen laden
     const [wl, sections] = await Promise.all([
-      api('/api/watchlist').catch(() => ({ guids: [] })),
+      api('/api/watchlist').catch(() => { toast('Merkliste konnte nicht geladen werden'); return { guids: [] }; }),
       api('/api/sections'),
     ]);
     S.watchlist = new Set(wl.guids || []);
@@ -502,12 +561,26 @@ $('#search').addEventListener('input', (e) => {
   searchT = setTimeout(() => doSearch(q), 400);
 });
 
-// Horizontales Scrollen per Mausrad
+// Horizontales Scrollen per Mausrad. Das Ziel wird aufsummiert, sonst verschluckt
+// das weiche Scrollen schnelle Raddrehungen.
+let wheelTarget = null;
+let wheelT;
 $('#store').addEventListener('wheel', (e) => {
-  if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-    $('#store').scrollLeft += e.deltaY;
-    e.preventDefault();
-  }
+  if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+  e.preventDefault();
+  const store = $('#store');
+  const max = store.scrollWidth - store.clientWidth;
+  wheelTarget = Math.max(0, Math.min(max, (wheelTarget ?? store.scrollLeft) + e.deltaY));
+  store.scrollTo({ left: wheelTarget, behavior: 'smooth' });
+  clearTimeout(wheelT);
+  wheelT = setTimeout(() => { wheelTarget = null; }, 250);
 }, { passive: false });
+
+// Regale neu aufteilen, wenn sich die Fensterhoehe aendert
+let resizeT;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeT);
+  resizeT = setTimeout(() => document.querySelectorAll('.shelf-unit').forEach((u) => u._relayout()), 150);
+});
 
 boot();

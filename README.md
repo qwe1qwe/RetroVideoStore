@@ -33,6 +33,17 @@ docker compose up -d --build
 Dann im Browser: **http://<host>:8080** (bzw. dein `HOST_PORT`), auf *Mit Plex anmelden*
 klicken, im Plex-Fenster bestätigen – fertig.
 
+### Fertiges Image statt selbst bauen
+
+GitHub Actions veröffentlicht bei jedem Push auf `main` ein Image. Dafür in der
+`compose.yml` den `build:`-Block ersetzen durch:
+
+```yaml
+    image: ghcr.io/qwe1qwe/retro-video-store:latest
+```
+
+Danach `docker compose pull && docker compose up -d`.
+
 ## Konfiguration (`.env`)
 
 | Variable          | Default | Beschreibung |
@@ -44,7 +55,8 @@ klicken, im Plex-Fenster bestätigen – fertig.
 
 Die Auto-Discovery fragt plex.tv nach deinen Servern und testet die Verbindungen
 (lokal → remote → relay). Falls der Container deinen Server nicht automatisch erreicht
-(z. B. getrenntes Docker-Netz), trag die URL fest ein. Die `plex.direct`-HTTPS-URL aus
+(z. B. getrenntes Docker-Netz), trag die URL fest ein und starte den Container neu; ein
+erneuter Login ist nicht nötig. Die `plex.direct`-HTTPS-URL aus
 der Server-Discovery funktioniert meist auch mit gültigem Zertifikat.
 
 ## Daten

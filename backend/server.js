@@ -22,8 +22,12 @@ function loadJson(file, fallback) {
     return fallback;
   }
 }
+// Erst in eine Temp-Datei, dann umbenennen: kein halb geschriebenes JSON bei Absturz.
+// 0600, weil in sessions.json Plex-Token liegen.
 function saveJson(file, data) {
-  fs.writeFileSync(path.join(DATA_DIR, file), JSON.stringify(data, null, 2));
+  const target = path.join(DATA_DIR, file);
+  fs.writeFileSync(target + '.tmp', JSON.stringify(data, null, 2), { mode: 0o600 });
+  fs.renameSync(target + '.tmp', target);
 }
 
 // stabile Client-ID (fuer Plex-Geraet)
@@ -37,7 +41,9 @@ const CLIENT_ID = config.clientId;
 // Sessions
 let sessions = loadJson('sessions.json', {});
 function persistSessions() {
-  saveJson('sessions.json', sessions);
+  // Nur angemeldete Sitzungen speichern, abgebrochene Logins nicht
+  const active = Object.entries(sessions).filter(([, s]) => s.token);
+  saveJson('sessions.json', Object.fromEntries(active));
 }
 const pins = {}; // pinId -> { sid }
 
@@ -58,7 +64,6 @@ function newSession(res) {
     sameSite: 'lax',
     maxAge: 1000 * 60 * 60 * 24 * 90,
   });
-  persistSessions();
   return sid;
 }
 function requireServer(req, res) {
@@ -78,6 +83,10 @@ function requireServer(req, res) {
 app.get('/api/state', async (req, res) => {
   const sess = getSession(req);
   if (!sess || !sess.s.token) return res.json({ loggedIn: false });
+  // Noch kein Server gefunden oder PLEX_SERVER_URL geaendert -> neu verbinden
+  if (!sess.s.serverBase || (FORCED_SERVER_URL && sess.s.serverBase !== FORCED_SERVER_URL)) {
+    await autoConnect(sess.sid).catch(() => {});
+  }
   res.json({
     loggedIn: true,
     user: sess.s.user || null,
@@ -126,25 +135,28 @@ async function autoConnect(sid) {
   const s = sessions[sid];
   if (!s || !s.token) return;
   const servers = await plex.getResources(CLIENT_ID, s.token);
+  // Reihenfolge: zuletzt genutzter Server, eigene Server, dann freigegebene
+  const rank = (srv) => (srv.clientIdentifier === s.serverId ? 0 : srv.owned ? 1 : 2);
+  servers.sort((a, b) => rank(a) - rank(b));
   if (FORCED_SERVER_URL) {
-    // Token des ersten Servers verwenden (fuer Bildabruf), URL erzwingen
-    const srv = servers[0];
-    s.serverBase = FORCED_SERVER_URL;
-    s.serverToken = srv ? srv.accessToken : s.token;
-    s.serverName = srv ? srv.name : 'Plex';
-    persistSessions();
+    // Jeder Server hat ein eigenes Token -> das zur erzwungenen URL passende nehmen
+    const id = await plex.getServerId(FORCED_SERVER_URL, CLIENT_ID);
+    const srv = servers.find((r) => r.clientIdentifier === id) || servers[0];
+    useServer(s, srv, { uri: FORCED_SERVER_URL, token: srv ? srv.accessToken : s.token });
     return;
   }
   for (const srv of servers) {
     const conn = await plex.pickConnection(srv, CLIENT_ID);
-    if (conn) {
-      s.serverBase = conn.uri;
-      s.serverToken = conn.token;
-      s.serverName = srv.name;
-      persistSessions();
-      return;
-    }
+    if (conn) return useServer(s, srv, conn);
   }
+}
+
+function useServer(s, srv, conn) {
+  s.serverBase = conn.uri;
+  s.serverToken = conn.token;
+  s.serverName = srv ? srv.name : 'Plex';
+  s.serverId = srv ? srv.clientIdentifier : null;
+  persistSessions();
 }
 
 app.get('/api/servers', async (req, res) => {
@@ -179,10 +191,7 @@ app.post('/api/server', async (req, res) => {
     if (!srv) return res.status(404).json({ error: 'no_server' });
     const conn = await plex.pickConnection(srv, CLIENT_ID);
     if (!conn) return res.status(502).json({ error: 'unreachable' });
-    sess.s.serverBase = conn.uri;
-    sess.s.serverToken = conn.token;
-    sess.s.serverName = srv.name;
-    persistSessions();
+    useServer(sess.s, srv, conn);
     res.json({ ok: true, server: srv.name });
   } catch (e) {
     res.status(500).json({ error: String(e.message || e) });
@@ -204,7 +213,12 @@ app.get('/api/sections', async (req, res) => {
   const sess = requireServer(req, res);
   if (!sess) return;
   try {
-    const sections = await plex.getSections(sess.s.serverBase, sess.s.serverToken, CLIENT_ID);
+    const load = () => plex.getSections(sess.s.serverBase, sess.s.serverToken, CLIENT_ID);
+    // Gespeicherte Adresse nicht mehr gueltig (z. B. neue Server-IP) -> einmal neu suchen
+    const sections = await load().catch(async () => {
+      await autoConnect(sess.sid);
+      return load();
+    });
     res.json(sections);
   } catch (e) {
     res.status(502).json({ error: String(e.message || e) });
@@ -273,13 +287,13 @@ app.get('/api/image', async (req, res) => {
   if (!p) return res.status(400).end();
   const w = parseInt(req.query.w || '300', 10);
   const h = parseInt(req.query.h || '450', 10);
-  // Discover-Thumbs (Watchlist) ueber Account-Token holen
+  // Discover-Thumbs (Watchlist) liegen nicht auf dem eigenen Server
   if (req.query.src === 'discover') {
     try {
       const r = await plex.fetchDiscoverImage(sess.s.token, p, w, h);
       if (!r.ok) return res.status(502).end();
       res.set('Content-Type', r.headers.get('content-type') || 'image/jpeg');
-      res.set('Cache-Control', 'public, max-age=86400');
+      res.set('Cache-Control', 'private, max-age=86400');
       return res.end(Buffer.from(await r.arrayBuffer()));
     } catch (_) {
       return res.status(502).end();
@@ -295,10 +309,10 @@ app.get('/api/image', async (req, res) => {
   url.searchParams.set('url', p);
   url.searchParams.set('X-Plex-Token', token);
   try {
-    const r = await fetch(url.toString());
+    const r = await fetch(url.toString(), { signal: AbortSignal.timeout(15000) });
     if (!r.ok) return res.status(502).end();
     res.set('Content-Type', r.headers.get('content-type') || 'image/jpeg');
-    res.set('Cache-Control', 'public, max-age=86400');
+    res.set('Cache-Control', 'private, max-age=86400');
     const buf = Buffer.from(await r.arrayBuffer());
     res.end(buf);
   } catch (e) {
