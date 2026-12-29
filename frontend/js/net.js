@@ -12,6 +12,7 @@ export class Net {
     ws.onopen = () => { this.wait = 1000; this.sent = ''; };
     ws.onmessage = (e) => {
       const m = JSON.parse(e.data);
+      if (m.t === 'tv') { this.hooks.onTv(m); return; }
       if (m.t === 'punch') { this.hooks.onPunch(m, this.peers.get(m.id), this.peers.get(m.to)); return; }
       if (m.t === 'hello') {
         this.id = m.id;

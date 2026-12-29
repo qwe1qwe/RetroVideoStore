@@ -21,6 +21,7 @@
     <p id="login-text">Deine Plex-Bibliothek als Videothek zum Durchlaufen.</p>
     <button id="plex-login-btn" class="btn primary" hidden>Mit Plex anmelden</button>
     <div id="login-status" class="status" role="status"></div>
+    <ul id="login-servers" class="people"></ul>
   </div>
 </section>
 
@@ -32,6 +33,7 @@
     <button id="go-watchlist" class="btn">Merkliste <b id="wl-count">0</b><kbd>M</kbd></button>
     <button data-panel="wishes" class="btn">Gesucht <kbd>B</kbd></button>
     <button data-panel="people" class="btn">Im Laden <b id="people-count">1</b><kbd>P</kbd></button>
+    <button id="switch" data-panel="servers" class="btn" hidden>Läden</button>
     <button id="sound" class="btn quiet"><span>Ton an</span><kbd>N</kbd></button>
     <button id="full" class="btn"><span>Vollbild</span><kbd>V</kbd></button>
     <button id="logout" class="btn">Abmelden</button>
@@ -92,6 +94,11 @@
       <ul id="wish-hits" class="wishes"></ul>
       <h3>Am Brett</h3>
       <ul id="wishes" class="wishes"></ul>
+    </div>
+    <div id="p-servers" hidden>
+      <div class="head"><h2>Läden</h2><button class="btn close">Schließen</button></div>
+      <p class="meta">Jeder Plex-Server ist ein eigener Laden mit eigenen Leuten und eigenem Brett „Gesucht“.</p>
+      <ul id="servers" class="people"></ul>
     </div>
     <div id="p-people" hidden>
       <div class="head"><h2>Im Laden</h2><button class="btn close">Schließen</button></div>

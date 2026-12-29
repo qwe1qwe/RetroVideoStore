@@ -15,9 +15,13 @@ deiner Bibliothek steht wirklich im Laden, der Raum wächst mit der Sammlung.
 - **Gesehen-Status**: gesehene Titel sind ausgegraut und tragen einen grünen Haken
 - **Zusammen stöbern**: Wer denselben Plex-Server nutzt, läuft als Figur mit Plex-Namen im
   selben Laden herum. Winken, auf Filme zeigen, sehen, was andere in der Hand haben
+- **Mehrere Läden**: Jeder Plex-Server ist ein eigener Laden mit eigenen Leuten und eigenem
+  Wunschbrett. Auswahl nach dem Anmelden und jederzeit über „Läden“ (entfällt, wenn
+  `PLEX_SERVER_URL` gesetzt ist)
 - **Wunschbrett „Gesucht“** neben der Kasse: fehlende Titel anfragen, alle sehen die Liste.
   Sobald ein Titel in der Bibliothek ist, fällt er von selbst vom Brett
-- **Trailer auf dem Röhrenfernseher** über der Kasse, sofern Plex zu den Filmen welche hat
+- **Trailer auf dem Röhrenfernseher** über der Kasse, sofern Plex zu den Filmen welche hat.
+  Alle im selben Laden sehen denselben Trailer an derselben Stelle
 - **Grabbelkiste** mit zufälligen Filmen aus der Bibliothek, jeden Tag andere
 - **Verkäufer** mit Tipps nach dem, was du zuletzt gesehen hast
 - **Tageszeit und Deko**: Blick auf die Straße nach Uhrzeit, Schnee im Dezember, dazu Schmuck zu

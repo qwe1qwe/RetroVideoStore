@@ -520,34 +520,43 @@ export class Store {
     try { localStorage.setItem('tv', this.tvMuted ? 'stumm' : 'an'); } catch (_) { /* egal */ }
   }
   nextTrailer() {
-    const v = this.tv.video;
-    if (v) { v.pause(); this.tv.playing = false; }
+    this.tvForce = true;
+    this.haltTv();
     this.tv.search = 0;
     this.tv.misses = 0;
   }
+  haltTv() {
+    this.tv.video?.pause();
+    this.tv.playing = false;
+    this.tv.key = null;
+  }
+  // Der Server sagt, was im Laden laeuft und seit wann; ohne Verbindung gilt die eigene Wahl
+  setTrailer({ k, at }) {
+    const tv = this.tv;
+    if (!tv) return;
+    this.tvForce = false;
+    tv.shared = k ? { k, zero: performance.now() - at * 1000, tries: 0 } : null;
+    if (tv.key !== k) this.haltTv();
+    // Kleine Zufallspause, damit nicht alle gleichzeitig den naechsten suchen
+    tv.search = k ? 0 : performance.now() + 500 + Math.random() * 2000;
+  }
+  tvClock() { return (performance.now() - this.tv.shared.zero) / 1000; }
   async findTrailer(now) {
     const tv = this.tv;
     if (tv.busy || tv.playing || now < (tv.search || 0) || !this.sound?.ctx) return;
-    const pool = this.items.filter((i) => i.type === 'movie' && i.ratingKey && !tv.none.has(i.ratingKey));
+    if (tv.shared && !this.tvForce) return this.playTrailer(tv);
+    const pool = this.items.filter((i) => i.type === 'movie' && i.ratingKey && !tv.none.has(i.ratingKey) && i.ratingKey !== tv.shared?.k);
     if (!pool.length) { tv.search = Infinity; return; }
     tv.busy = true;
-    const it = pool[Math.floor(Math.random() * pool.length)], url = '/api/trailer/' + it.ratingKey;
+    const it = pool[Math.floor(Math.random() * pool.length)];
     try {
-      const ok = await fetch(url + '?check=1').then((r) => r.ok && r.json()).then((j) => j?.trailer);
+      const ok = await fetch(`/api/trailer/${it.ratingKey}?check=1`).then((r) => r.ok && r.json()).then((j) => j?.trailer);
       if (this.tv !== tv) return;
       if (!ok) throw new Error('kein Trailer');
-      if (!tv.video) {
-        tv.video = document.createElement('video');
-        tv.video.playsInline = true;
-        tv.volume = this.sound.attachVideo(tv.video);
-        tv.video.onended = () => { tv.playing = false; tv.search = performance.now() + 2500; };
-        tv.video.onerror = () => { tv.none.add(tv.key); tv.playing = false; };
-      }
-      tv.key = it.ratingKey;
-      tv.video.src = url;
-      await tv.video.play();
-      tv.playing = true; tv.paused = false; tv.misses = 0;
-      tv.trailer = it.title;
+      tv.misses = 0;
+      if (tv.shared && !this.tvForce) return; // jemand anderes war schneller
+      tv.search = performance.now() + 4000; // Antwort des Servers abwarten
+      if (!this.hooks.onTv({ t: 'tv', k: it.ratingKey, next: !!this.tvForce })) this.setTrailer({ k: it.ratingKey, at: 0 });
     } catch (_) {
       tv.none.add(it.ratingKey);
       // Bibliothek ohne Trailer: nicht dauernd nachfragen
@@ -557,6 +566,55 @@ export class Store {
       tv.busy = false;
     }
   }
+  async playTrailer(tv) {
+    const cur = tv.shared, stale = () => this.tv !== tv || tv.shared !== cur || this.tvForce;
+    if (!tv.video) {
+      tv.video = document.createElement('video');
+      tv.video.playsInline = true;
+      tv.volume = this.sound.attachVideo(tv.video);
+    }
+    const v = tv.video;
+    tv.busy = true;
+    try {
+      v.src = '/api/trailer/' + cur.k;
+      tv.key = cur.k;
+      await new Promise((res, rej) => { v.onloadedmetadata = res; v.onerror = rej; });
+      if (stale()) return;
+      if (Number.isFinite(v.duration)) {
+        this.hooks.onTv({ t: 'tvlen', k: cur.k, d: v.duration });
+        if (this.tvClock() > v.duration - 0.5) { this.trailerOver(tv, cur); return; }
+      }
+      // Dort einsteigen, wo er bei den anderen gerade ist
+      if (this.tvClock() > 1.5) v.currentTime = this.tvClock();
+      await v.play();
+      if (stale()) { v.pause(); return; }
+      v.onended = () => this.trailerOver(tv, cur);
+      v.onerror = () => { if (tv.shared === cur) this.trailerFailed(tv, cur); };
+      tv.trailer = this.items.find((i) => i.ratingKey === cur.k)?.title || '';
+      tv.playing = true;
+      tv.paused = false;
+      tv.nextSync = performance.now() + 8000;
+    } catch (_) {
+      if (!stale()) this.trailerFailed(tv, cur);
+    } finally {
+      tv.busy = false;
+    }
+  }
+  trailerFailed(tv, cur) {
+    tv.playing = false;
+    tv.search = performance.now() + 3000;
+    if (++cur.tries < 3) return;
+    tv.none.add(cur.k);
+    tv.search = Infinity; // bis der Server den naechsten meldet
+    if (!this.hooks.onTv({ t: 'tvbad', k: cur.k })) this.setTrailer({ k: null, at: 0 });
+  }
+  // Zu Ende: der Server gibt den Fernseher frei, ohne Verbindung machen wir es selbst
+  trailerOver(tv, cur) {
+    if (tv.shared !== cur) return;
+    tv.playing = false;
+    tv.search = performance.now() + 6000;
+    if (!this.hooks.onTv(null)) this.setTrailer({ k: null, at: 0 });
+  }
   updateTv(now) {
     const tv = this.tv;
     const far = this.camera.position.distanceTo(tv.pos);
@@ -565,8 +623,14 @@ export class Store {
       const near = Math.max(0, 1 - far / 11);
       tv.volume?.(this.tvMuted ? 0 : near * near * 0.75);
       // Ausser Hoerweite anhalten spart Bandbreite
+      // Laufen die Uhren auseinander (Puffern, Pause), wieder angleichen
+      if (tv.shared && !tv.paused && now > (tv.nextSync || 0)) {
+        tv.nextSync = now + 8000;
+        const t = this.tvClock();
+        if (Math.abs(tv.video.currentTime - t) > 2.5 && !(t > tv.video.duration - 1)) tv.video.currentTime = t;
+      }
       if (far > 14 && !tv.paused) { tv.video.pause(); tv.paused = true; }
-      else if (far < 12 && tv.paused) { tv.video.play().catch(() => {}); tv.paused = false; }
+      else if (far < 12 && tv.paused) { tv.nextSync = 0; tv.video.play().catch(() => {}); tv.paused = false; }
       if (now < tv.next || tv.paused) return;
       tv.next = now + 40;
       const g = tv.ctx, v = tv.video;

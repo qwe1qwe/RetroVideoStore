@@ -151,7 +151,9 @@ async function autoConnect(sid) {
     useServer(s, srv, { uri: FORCED_SERVER_URL, token: srv ? srv.accessToken : s.token });
     return;
   }
-  for (const srv of servers) {
+  // Gewaehlter Laden nicht erreichbar: nicht heimlich in einen anderen wechseln
+  const chosen = servers.filter((r) => r.clientIdentifier === s.serverId);
+  for (const srv of chosen.length ? chosen : servers) {
     const conn = await plex.pickConnection(srv, CLIENT_ID);
     if (conn) return useServer(s, srv, conn);
   }
@@ -166,42 +168,44 @@ function useServer(s, srv, conn) {
   persistSessions();
 }
 
+// Alle Laeden, auf die dieses Konto Zugriff hat
 app.get('/api/servers', async (req, res) => {
   const sess = getSession(req);
   if (!sess || !sess.s.token) return res.status(401).json({ error: 'not_authenticated' });
+  if (FORCED_SERVER_URL) return res.json({ servers: [] }); // Server ist fest vorgegeben
   try {
     const servers = await plex.getResources(CLIENT_ID, sess.s.token);
-    res.json(
-      servers.map((s) => ({
-        name: s.name,
-        clientIdentifier: s.clientIdentifier,
-        owned: s.owned,
-        connections: (s.connections || []).map((c) => ({
-          uri: c.uri,
-          local: c.local,
-          relay: c.relay,
-        })),
-      }))
-    );
+    servers.sort((a, b) => !!b.owned - !!a.owned || String(a.name).localeCompare(String(b.name), 'de'));
+    res.json({
+      servers: servers.map((r) => ({
+        id: r.clientIdentifier,
+        name: r.name,
+        owned: !!r.owned,
+        owner: r.owned ? null : r.sourceTitle || null,
+        current: r.clientIdentifier === sess.s.serverId,
+        people: rooms.count(r.clientIdentifier),
+      })),
+    });
   } catch (e) {
-    res.status(500).json({ error: String(e.message || e) });
+    res.status(502).json({ error: String(e.message || e) });
   }
 });
 
 app.post('/api/server', async (req, res) => {
   const sess = getSession(req);
   if (!sess || !sess.s.token) return res.status(401).json({ error: 'not_authenticated' });
+  if (FORCED_SERVER_URL) return res.status(409).json({ error: 'forced' });
   try {
-    const { clientIdentifier } = req.body || {};
     const servers = await plex.getResources(CLIENT_ID, sess.s.token);
-    const srv = servers.find((s) => s.clientIdentifier === clientIdentifier) || servers[0];
+    const srv = servers.find((r) => r.clientIdentifier === req.body?.id);
     if (!srv) return res.status(404).json({ error: 'no_server' });
     const conn = await plex.pickConnection(srv, CLIENT_ID);
     if (!conn) return res.status(502).json({ error: 'unreachable' });
     useServer(sess.s, srv, conn);
-    res.json({ ok: true, server: srv.name });
+    rooms.kick(sess.sid); // offene Fenster stehen sonst noch im alten Laden
+    res.json({ ok: true });
   } catch (e) {
-    res.status(500).json({ error: String(e.message || e) });
+    res.status(502).json({ error: String(e.message || e) });
   }
 });
 

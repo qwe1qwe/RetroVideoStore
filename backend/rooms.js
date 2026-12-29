@@ -27,6 +27,35 @@ export function attachRooms(server, getSessionBySid) {
     wss.handleUpgrade(req, socket, head, (ws) => join(ws, sid, s));
   });
 
+  // Fernseher: ein Trailer je Laden, der Server haelt die gemeinsame Uhr
+  const tvState = (room) => ({ t: 'tv', k: room.tv?.k || null, at: room.tv ? (Date.now() - room.tv.start) / 1000 : 0 });
+  const toAll = (room, msg) => { const s = JSON.stringify(msg); for (const p of room.values()) if (p.ws.readyState === 1) p.ws.send(s); };
+  function setTv(room, k) {
+    clearTimeout(room.tv?.timer);
+    room.tv = k ? { k, start: Date.now(), known: false } : null;
+    // Solange die Laenge unbekannt ist, nach sechs Minuten freigeben
+    if (k) endTv(room, 360);
+    toAll(room, tvState(room));
+  }
+  function endTv(room, seconds) {
+    clearTimeout(room.tv.timer);
+    room.tv.timer = setTimeout(() => setTv(room, null), Math.max(0, seconds) * 1000);
+    room.tv.timer.unref();
+  }
+  function tvMessage(peer, room, m) {
+    const k = key(m.k);
+    if (!k) return;
+    if (m.t === 'tv') {
+      // Laeuft schon etwas, gewinnt das; nur ein bewusstes Weiterschalten ersetzt es
+      if (room.tv && !(m.next && Date.now() - room.tv.start > 1000)) peer.ws.send(JSON.stringify(tvState(room)));
+      else setTv(room, k);
+    } else if (room.tv?.k !== k || room.tv.known) return;
+    else if (m.t === 'tvlen' && m.d > 1 && m.d < 1800) {
+      room.tv.known = true;
+      endTv(room, m.d + 0.5 - (Date.now() - room.tv.start) / 1000);
+    } else if (m.t === 'tvbad') setTv(room, null); // liess sich nirgends abspielen
+  }
+
   function join(ws, sid, s) {
     const roomId = s.serverId || s.serverBase;
     if (!rooms.has(roomId)) rooms.set(roomId, new Map());
@@ -39,6 +68,7 @@ export function attachRooms(server, getSessionBySid) {
     const others = (msg) => { for (const p of room.values()) if (p !== peer) send(p, msg); };
 
     send(peer, { t: 'hello', id: peer.id, peers: [...room.values()].map((p) => ({ id: p.id, name: p.name, pos: p.pos })) });
+    if (room.tv) send(peer, tvState(room));
     others({ t: 'join', id: peer.id, name });
     room.set(peer.id, peer);
 
@@ -52,13 +82,17 @@ export function attachRooms(server, getSessionBySid) {
         peer.pos = { x: num(m.x, 5000), z: num(m.z, 5000), y: num(m.y, 1e4), p: num(m.p, 2), e: num(m.e, 5), l: num(m.l, 3), h: key(m.h) };
         others({ t: 'pos', id: peer.id, pos: peer.pos });
       } else if (m?.t === 'wave') others({ t: 'wave', id: peer.id });
+      else if (['tv', 'tvlen', 'tvbad'].includes(m?.t)) tvMessage(peer, room, m);
       else if (m?.t === 'punch') punch(peer, room, m.to);
       else if (m?.t === 'point' && key(m.k)) others({ t: 'point', id: peer.id, k: key(m.k) });
     });
     ws.on('close', () => {
       room.delete(peer.id);
       others({ t: 'leave', id: peer.id });
-      if (!room.size && rooms.get(roomId) === room) rooms.delete(roomId);
+      if (!room.size && rooms.get(roomId) === room) {
+        clearTimeout(room.tv?.timer);
+        rooms.delete(roomId);
+      }
     });
   }
 
@@ -86,6 +120,7 @@ export function attachRooms(server, getSessionBySid) {
   }), 25000).unref();
 
   return {
+    count: (roomId) => rooms.get(roomId)?.size || 0,
     tell: (roomId, msg) => { for (const p of rooms.get(roomId)?.values() || []) if (p.ws.readyState === 1) p.ws.send(JSON.stringify(msg)); },
     kick: (sid) => each((p) => { if (p.sid === sid) p.ws.close(4001, 'abgemeldet'); }),
   };

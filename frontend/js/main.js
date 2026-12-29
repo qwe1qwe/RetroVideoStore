@@ -38,6 +38,8 @@ function makeStore() {
     store = new Store($('#view'), {
       onHover: showLabel,
       onTake: (item) => { sound.take(); showDetail(item); },
+      // Liefert true, wenn eine Verbindung besteht und der Server uebernimmt
+      onTv: (m) => { if (net?.ws?.readyState !== 1) return false; if (m) net.send(m); return true; },
       onBoard: () => openPanel('wishes'),
       onFrame: (c) => {
         if (!S.inside) return;
@@ -206,7 +208,9 @@ function openPanel(name) {
   updateResume();
   $('#p-people').hidden = name !== 'people';
   $('#p-wishes').hidden = name !== 'wishes';
-  if (name === 'people') drawPeople();
+  $('#p-servers').hidden = name !== 'servers';
+  if (name === 'servers') drawServers();
+  else if (name === 'people') drawPeople();
   else if (name === 'wishes') { $('#wish-q').value = ''; searchWish(); drawWishes(); if (!store.controls.touch) $('#wish-q').focus(); }
   else if (name === 'search') { $('#q').focus(); $('#q').select(); runSearch(); }
   else drawPlan();
@@ -303,12 +307,54 @@ async function boot() {
   try {
     const st = await api('/api/state');
     if (st.loggedIn && st.hasServer) return enter();
-    if (st.loggedIn) $('#login-status').textContent = 'Angemeldet, aber dein Plex-Server ist nicht erreichbar. Prüfe PLEX_SERVER_URL.';
+    if (st.loggedIn) {
+      if (await askServer('Dein Laden ist gerade nicht erreichbar. Willst du in einen anderen?')) return;
+      $('#login-status').textContent = 'Angemeldet, aber dein Plex-Server ist nicht erreichbar. Prüfe PLEX_SERVER_URL.';
+    }
   } catch (_) {
     $('#login-status').textContent = 'Der Store-Server antwortet nicht. Bitte Seite neu laden.';
   }
   $('#plex-login-btn').hidden = false;
 }
+// ---------------- Laden waehlen ----------------
+const loadServers = async () => (await api('/api/servers')).servers;
+function serverList(servers, done) {
+  return servers.map((r) => {
+    const info = [r.owned ? 'dein Server' : r.owner ? 'von ' + r.owner : 'freigegeben', r.people && `${r.people} gerade im Laden`].filter(Boolean).join('  ·  ');
+    const b = node('button', { className: 'btn', textContent: r.current && S.inside ? 'Hier bist du' : 'Betreten', disabled: r.current && S.inside });
+    b.onclick = async () => {
+      b.disabled = true;
+      b.textContent = 'Moment …';
+      try {
+        await api('/api/server', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: r.id }) });
+        done();
+      } catch (_) {
+        b.disabled = false;
+        b.textContent = 'Betreten';
+        toast(`„${r.name}“ ist gerade nicht erreichbar`);
+      }
+    };
+    return node('li', {}, node('span', {}, node('b', { textContent: r.name }), node('small', { textContent: info })), b);
+  });
+}
+// Vor dem Betreten: true, wenn es etwas zu waehlen gibt
+async function askServer(text) {
+  const servers = await loadServers().catch(() => []);
+  if (servers.length < 2) return false;
+  $('#plex-login-btn').hidden = true;
+  $('#login-status').textContent = text;
+  $('#login-servers').replaceChildren(...serverList(servers, () => { $('#login-servers').replaceChildren(); enter(); }));
+  return true;
+}
+async function drawServers() {
+  $('#servers').replaceChildren(node('li', { className: 'none', textContent: 'Läden werden gesucht' }));
+  try {
+    $('#servers').replaceChildren(...serverList(await loadServers(), () => location.reload()));
+  } catch (_) {
+    $('#servers').replaceChildren(node('li', { className: 'none', textContent: 'Plex ist gerade nicht erreichbar.' }));
+  }
+}
+
 async function startLogin() {
   const btn = $('#plex-login-btn'), status = $('#login-status');
   btn.disabled = true;
@@ -332,6 +378,7 @@ async function startLogin() {
         if (r.authorized) {
           win?.close();
           stop('');
+          if (await askServer('Welchen Laden willst du betreten?')) return;
           if (r.hasServer) await enter();
           else status.textContent = 'Angemeldet, aber kein Plex-Server gefunden oder erreichbar.';
         }
@@ -368,6 +415,8 @@ async function enter() {
   } catch (e) {
     $('#login-status').textContent = e.message === 'empty' ? 'In deinem Plex gibt es keine Film- oder Serien-Bibliothek.' : 'Deine Bibliothek konnte nicht geladen werden. Läuft dein Plex-Server?';
     btn.textContent = 'Neu anmelden';
+    const text = $('#login-status').textContent;
+    await askServer(text + ' Du kannst auch einen anderen Laden wählen.');
     btn.hidden = false;
     return;
   }
@@ -375,6 +424,7 @@ async function enter() {
   S.byKey = new Map(S.items.map((i) => [i.ratingKey, i]));
   startNet();
   loadWishes();
+  loadServers().then((l) => { $('#switch').hidden = l.length < 2; }).catch(() => {});
   S.inside = true;
   store.controls.enabled = true;
   document.body.classList.add('inside');
@@ -404,6 +454,7 @@ function startNet() {
       if (m.fresh && m.name) toast(`${m.name} sucht „${m.title}“`);
     },
     onPunch,
+    onTv: (m) => store.setTrailer(m),
     onCount: (n) => {
       if (!$('#roster').hidden) drawRoster(); document.body.classList.toggle('company', n > 1); $('#people-count').textContent = n; if (S.panel === 'people') drawPeople(); },
   });
