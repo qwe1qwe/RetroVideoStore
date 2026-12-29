@@ -4,6 +4,7 @@ import { DEPT, BAY_D } from './layout.js';
 import { coverUrl } from './covers.js';
 import { Net } from './net.js';
 import { Sound } from './sound.js';
+import { Pad, moveFocus } from './gamepad.js';
 
 const $ = (s) => document.querySelector(s);
 const S = { items: [], byGuid: new Map(), watch: [], guids: new Set(), item: null, panel: null, seen: false };
@@ -42,6 +43,9 @@ function makeStore() {
         if (!S.inside) return;
         sound.walk(c.walked, c.z < 2.4);
         net.position(performance.now(), c, S.item?.ratingKey);
+        const now = performance.now();
+        pad.update(Math.min(0.05, (now - padLast) / 1000), now);
+        padLast = now;
       },
       onLockChange: (locked) => { document.body.classList.toggle('locked', locked); if (locked) document.activeElement?.blur(); updateResume(); },
     });
@@ -50,6 +54,7 @@ function makeStore() {
     return false;
   }
   store.sound = sound;
+  store.controls.onPunch = () => punch();
   if (store.controls.touch) document.body.classList.add('touch');
   store.controls.bindStick($('#stick'), $('#stick i'));
   return true;
@@ -63,7 +68,7 @@ function buildBackdrop() {
 }
 function updateResume() {
   const c = store.controls;
-  $('#resume').hidden = !S.inside || c.noLock || c.locked || !!S.item || !!S.panel;
+  $('#resume').hidden = !S.inside || c.pad || c.noLock || c.locked || !!S.item || !!S.panel;
 }
 function resume() {
   store.controls.enabled = true;
@@ -76,6 +81,7 @@ function showLabel(item) {
   labelled = item;
   const l = $('#label');
   l.hidden = !item;
+  document.body.classList.toggle('aiming', !!item);
   if (item) l.replaceChildren(item.title || '', node('small', { textContent: item.sub || [item.year, (item.genres || [])[0], item.watched && 'gesehen'].filter(Boolean).join('  ·  ') }));
 }
 async function travel(spot) {
@@ -356,6 +362,7 @@ async function enter() {
   loadWishes();
   S.inside = true;
   store.controls.enabled = true;
+  document.body.classList.add('inside');
   $('#login').hidden = true;
   $('#ui').hidden = false;
   updateResume();
@@ -381,7 +388,8 @@ function startNet() {
       loadWishes();
       if (m.fresh && m.name) toast(`${m.name} sucht „${m.title}“`);
     },
-    onCount: (n) => { $('#people-count').textContent = n; if (S.panel === 'people') drawPeople(); },
+    onPunch,
+    onCount: (n) => { document.body.classList.toggle('company', n > 1); $('#people-count').textContent = n; if (S.panel === 'people') drawPeople(); },
   });
   net.connect();
 }
@@ -413,6 +421,91 @@ function pointAt(item) {
   store.mark(item);
   toast(`Du zeigst auf „${item.title}“`);
 }
+// ---------------- Boxen ----------------
+let nextPunch = 0;
+function punch() {
+  const now = performance.now(), c = store.controls;
+  if (!S.inside || S.item || S.panel || c.floored || now < nextPunch) return;
+  nextPunch = now + 420;
+  store.setHover(null);
+  store.swing();
+  sound.swing();
+  net.send({ t: 'punch', to: store.punchTarget() });
+  store.punchClerk();
+}
+function onPunch(m, from, victim) {
+  if (from) store.people.get(from.id)?.punch();
+  if (!m.to) return;
+  if (m.to !== net.id) {
+    if (!victim) return;
+    store.people.get(victim.id)?.hit(m.ko);
+    if (m.id === net.id) {
+      sound.hit(); pad.rumble(0.35, 90);
+      if (m.ko) toast(`K. o.! ${victim.name} liegt am Boden`);
+    } else sound.hit(0.4);
+    return;
+  }
+  // Selbst getroffen
+  sound.hit(1.2);
+  pad.rumble(m.ko ? 1 : 0.7, m.ko ? 600 : 180);
+  try { navigator.vibrate?.(m.ko ? [120, 60, 300] : 70); } catch (_) { /* egal */ }
+  store.struck(m.ko);
+  if (m.ko) {
+    if (S.item) closeDetail(false);
+    if (S.panel) closePanel(false);
+    toast(`${from?.name || 'Jemand'} hat dich umgehauen`);
+  }
+  if (from?.pos && store.controls.enabled) {
+    const c = store.controls, dx = c.x - from.pos.x, dz = c.z - from.pos.z, d = Math.hypot(dx, dz) || 1;
+    c.knock(dx / d, dz / d, m.ko ? 6 : 4, m.ko);
+  }
+}
+
+// ---------------- Controller ----------------
+let padLast = 0;
+function usePad(on) {
+  const c = store.controls;
+  if (!!c.pad === on) return;
+  c.pad = on;
+  document.body.classList.toggle('pad', on);
+  if (on && !S.padSeen) { S.padSeen = true; showPadHelp(true); setTimeout(() => showPadHelp(false), 9000); }
+  updateResume();
+}
+const showPadHelp = (on) => { $('#padhelp').hidden = !on; };
+const pad = new Pad({
+  onUse: () => usePad(true),
+  sticks: (s, dt) => {
+    const c = store.controls, free = !S.item && !S.panel;
+    c.padMove = free ? { x: s.lx, y: s.ly } : { x: 0, y: 0 };
+    c.padRun = s.down.lt;
+    if (free) { if (c.enabled && (s.rx || s.ry)) c.look(s.rx * 2.9 * dt, s.ry * 2.1 * dt); }
+    else if (S.item) { store.rotateHeld(s.rx * 420 * dt, s.ry * 300 * dt); $('#detail').scrollTop += s.ly * 900 * dt; }
+    else $('.sheet').scrollTop += (s.ry || s.ly) * 1100 * dt;
+  },
+  on: (b, again) => {
+    const act = S.panel ? padPanel : S.item ? padDetail : padWalk;
+    if (again && !S.panel) return;
+    act(b);
+  },
+});
+function padWalk(b) {
+  const c = store.controls;
+  ({
+    a: () => store.pick(null), b: () => c.toggleDuck(), x: () => c.jump(), y: () => openPanel('plan'),
+    rt: punch, r3: punch, lb: wave, rb: () => pointAt(store.hover?.item), back: goToPoint,
+    start: () => showPadHelp($('#padhelp').hidden),
+    up: () => openPanel('plan'), left: goToWatchlist, right: () => openPanel('people'), down: () => openPanel('wishes'),
+  })[b]?.();
+}
+function padDetail(b) {
+  ({ a: () => store.flip(), b: () => closeDetail(false), x: toggleWatch, y: () => pointAt(S.item), rb: () => pointAt(S.item), start: () => showPadHelp($('#padhelp').hidden) })[b]?.();
+}
+function padPanel(b) {
+  if (b === 'b' || b === 'start') closePanel(false);
+  else if (b === 'a') document.activeElement?.click?.();
+  else if (['up', 'down', 'left', 'right'].includes(b)) moveFocus($('.sheet'), b);
+}
+
 function drawPeople() {
   const list = [...net.peers.values()];
   $('#people').replaceChildren(...(list.length ? list.map((p) => {
@@ -500,6 +593,21 @@ $('#wish-q').addEventListener('input', searchWish);
 $('#wish-go').onclick = () => { closePanel(true); travel(store.boardSpot); };
 $('#wave').onclick = () => { closePanel(true); wave(); };
 $('#point').onclick = goToPoint;
+// Maus oder Tastatur benutzt: Controller-Modus verlassen
+addEventListener('mousedown', () => { if (store?.controls.pad) usePad(false); });
+addEventListener('gamepadconnected', () => { if (S.inside) toast('Controller verbunden'); });
+// Touch-Knoepfe reagieren sofort beim Aufsetzen, nicht erst beim Loslassen
+const TOUCH = {
+  take: () => store.pick(null), jump: () => store.controls.jump(), duck: () => store.controls.toggleDuck(),
+  punch, wave, point: () => pointAt(store.hover?.item),
+};
+document.querySelectorAll('#pads button').forEach((b) => b.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  if (S.inside && !S.item && !S.panel) TOUCH[b.dataset.do]();
+}));
+$('#menu').onclick = () => document.body.classList.toggle('menu-open');
+$('.bar').addEventListener('click', (e) => { if (!e.target.closest('#menu')) document.body.classList.remove('menu-open'); });
+$('#view').addEventListener('pointerdown', () => document.body.classList.remove('menu-open'));
 $('#d-show').onclick = () => pointAt(S.item);
 addEventListener('pointerdown', () => { if (S.inside) sound.start(); });
 $('#plex-login-btn').onclick = startLogin;
@@ -513,7 +621,7 @@ const toggleFull = () => {
   c.fullscreen(!c.windowed);
 };
 $('#full').onclick = toggleFull;
-$('#full').hidden = !canLockKeys;
+$('#full').hidden = !document.documentElement.requestFullscreen;
 $('#duck-key').textContent = canLockKeys ? 'Strg' : 'C';
 document.addEventListener('fullscreenchange', () => { $('#full span').textContent = document.fullscreenElement ? 'Vollbild beenden' : 'Vollbild'; });
 document.querySelectorAll('[data-panel]').forEach((b) => { b.onclick = () => openPanel(b.dataset.panel); });
@@ -549,12 +657,13 @@ addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if (k === 'f' || k === '/') { e.preventDefault(); openPanel('search'); }
   else if (k === 'l') S.panel ? closePanel(true) : openPanel('plan');
-  else if (k === 'v' && canLockKeys && !e.repeat) toggleFull();
+  else if (k === 'v' && !e.repeat) toggleFull();
   else if (k === 'm' && !e.repeat) goToWatchlist();
   else if (k === 'b' && !e.repeat) { e.preventDefault(); S.panel ? closePanel(true) : openPanel('wishes'); }
   else if (k === 'n' && !e.repeat) toggleSound();
   else if (k === 'p' && !e.repeat) S.panel ? closePanel(true) : openPanel('people');
   else if (k === 'g' && !e.repeat) goToPoint();
+  else if (k === 'x' && !e.repeat) punch();
   else if (k === 'q' && !e.repeat && !S.panel) wave();
   else if (k === 't' && !e.repeat && !S.panel) pointAt(S.item || store.hover?.item);
   else if (k === 'e' && !e.repeat) S.item ? closeDetail(true) : !S.panel && store.pick(null);

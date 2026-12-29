@@ -65,6 +65,8 @@ export class Sound {
   take() { this.burst(2300, 3, 0.2, 0.05); this.burst(1500, 4, 0.16, 0.07, 0.07); }
   put() { this.burst(1300, 3, 0.2, 0.06); this.burst(520, 2, 0.22, 0.09, 0.05); }
   bell() { this.tone(1318, 0.07, 0.9); this.tone(1046, 0.07, 1.2, 0.22); }
+  swing() { this.burst(700, 0.7, 0.07, 0.13); }
+  hit(v = 1) { this.burst(170, 0.8, 0.5 * v, 0.16); this.burst(1100, 1, 0.12 * v, 0.06); }
   // Rakete draussen, durch die Scheibe gedaempft und mit Abstand leiser
   bang(d) { const v = 0.16 / (1 + Math.abs(d) * 0.35); this.burst(130, 0.7, v, 0.5); this.burst(1800, 0.6, v * 0.16, 0.9, 0.12); }
   ping() { this.tone(880, 0.06, 0.18); this.tone(1175, 0.06, 0.3, 0.12); }

@@ -86,6 +86,12 @@ export class Person {
     this.to = null; this.headPitch = 0; this.headYaw = 0; this.eyeY = 1.66; this.speed = 0;
   }
   // Neue Zielposition; Zwischenschritte werden geglaettet
+  punch() { this.punchAt = performance.now(); this.fist = 1 - (this.fist || 0); }
+  hit(ko) {
+    const now = performance.now();
+    this.hitAt = now;
+    if (ko) { this.koUntil = now + 2900; this.say('K. o.!', 3); }
+  }
   target(p) {
     if (!this.to) { this.group.position.set(p.x, 0, p.z); this.group.rotation.y = p.y; }
     this.to = p;
@@ -139,7 +145,7 @@ export class Person {
       this.speed += (v - this.speed) * k;
     }
     // Geduckt: Rumpf runter, Knie angedeutet. Gesprungen: ganze Figur hoch
-    const crouch = Math.max(0, Math.min(1, (1.66 - this.eyeY) / 0.74));
+    const crouch = now < (this.koUntil || 0) + 500 ? 0 : Math.max(0, Math.min(1, (1.66 - this.eyeY) / 0.74));
     g.position.y = Math.max(0, this.eyeY - 1.66);
     this.shadow.position.y = 0.02 - g.position.y;
     this.top.position.y = 0.84 - crouch * 0.42;
@@ -157,6 +163,21 @@ export class Person {
     if (this.box) { aim[0] = 1.15; aim[1] = 1.15; }
     if (now < this.waveUntil) { aim[1] = 0; aim[2] = 2.65 + Math.sin(now / 95) * 0.32; }
     else if (now < this.pointUntil) aim[1] = Math.PI / 2 + this.pointPitch;
+    const jab = now - (this.punchAt || -1e4);
+    if (jab < 260) {
+      const arm = this.arms[this.fist], out = jab < 130;
+      arm.rotation.x = out ? 1.62 : 0.8;
+      arm.position.z = out ? -0.16 : 0;
+      aim[this.fist] = arm.rotation.x;
+      this.top.rotation.y = (this.fist ? 1 : -1) * (out ? 0.45 : 0.15);
+    } else { left.position.z = right.position.z = 0; this.top.rotation.y *= 1 - k; }
+    // Taumeln nach einem Treffer, bei K.o. auf den Ruecken fallen
+    const reel = Math.max(0, 1 - (now - (this.hitAt || -1e4)) / 420);
+    this.top.rotation.x += reel * 0.75;
+    this.fall = (this.fall || 0) + ((now < (this.koUntil || 0) ? 1 : 0) - (this.fall || 0)) * k;
+    this.group.rotation.order = 'YXZ';
+    this.group.rotation.x = this.fall * 1.5;
+    if (this.fall > 0.02) { g.position.y = this.fall * 0.14; this.shadow.position.y = 0; }
     left.rotation.x += (aim[0] - left.rotation.x) * k;
     left.rotation.z = -0.06;
     right.rotation.x += (aim[1] - right.rotation.x) * k;

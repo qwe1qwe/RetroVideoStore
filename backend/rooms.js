@@ -34,7 +34,7 @@ export function attachRooms(server, getSessionBySid) {
     if (room.size >= MAX_PER_ROOM) return ws.close(4000, 'voll');
     // Plex-Name; bei Konten ohne Namen steht dort die Mailadresse, die bleibt privat
     const name = displayName(s.user);
-    const peer = { id: crypto.randomUUID().slice(0, 8), name, ws, sid, pos: null, alive: true, budget: 40 };
+    const peer = { id: crypto.randomUUID().slice(0, 8), name, ws, sid, pos: null, hits: [], down: 0, punched: 0, alive: true, budget: 40 };
     const send = (to, msg) => { if (to.ws.readyState === 1) to.ws.send(JSON.stringify(msg)); };
     const others = (msg) => { for (const p of room.values()) if (p !== peer) send(p, msg); };
 
@@ -52,6 +52,7 @@ export function attachRooms(server, getSessionBySid) {
         peer.pos = { x: num(m.x, 5000), z: num(m.z, 5000), y: num(m.y, 1e4), p: num(m.p, 2), e: num(m.e, 5), h: key(m.h) };
         others({ t: 'pos', id: peer.id, pos: peer.pos });
       } else if (m?.t === 'wave') others({ t: 'wave', id: peer.id });
+      else if (m?.t === 'punch') punch(peer, room, m.to);
       else if (m?.t === 'point' && key(m.k)) others({ t: 'point', id: peer.id, k: key(m.k) });
     });
     ws.on('close', () => {
@@ -59,6 +60,21 @@ export function attachRooms(server, getSessionBySid) {
       others({ t: 'leave', id: peer.id });
       if (!room.size && rooms.get(roomId) === room) rooms.delete(roomId);
     });
+  }
+
+  // Boxen: der Server prueft Abstand und Tempo und zaehlt fuer das K.o.
+  function punch(peer, room, to) {
+    const now = Date.now();
+    if (now - peer.punched < 380 || now < peer.down) return;
+    peer.punched = now;
+    const msg = { t: 'punch', id: peer.id };
+    const v = room.get(String(to || ''));
+    if (v && v !== peer && v.pos && peer.pos && now > v.down && Math.hypot(v.pos.x - peer.pos.x, v.pos.z - peer.pos.z) < 2.2) {
+      msg.to = v.id;
+      v.hits = [...v.hits.filter((t) => now - t < 8000), now];
+      if (v.hits.length >= 5) { msg.ko = true; v.hits = []; v.down = now + 3500; }
+    }
+    for (const p of room.values()) if (p.ws.readyState === 1) p.ws.send(JSON.stringify(msg));
   }
 
   const each = (fn) => { for (const r of rooms.values()) for (const p of r.values()) fn(p); };

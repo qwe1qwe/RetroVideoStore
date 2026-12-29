@@ -33,6 +33,7 @@ deiner Bibliothek steht wirklich im Laden, der Raum wächst mit der Sammlung.
 | Klick oder `E` | Hülle nehmen / zurückstellen |
 | `R` oder ziehen | Hülle umdrehen |
 | `Strg` oder `C` | ducken (halten oder antippen), `Strg` nur im Vollbild |
+| `X` oder Rechtsklick | boxen (fünf Treffer in acht Sekunden sind ein K. o.) |
 | `Q` / `T` | winken / auf die anvisierte Hülle zeigen |
 | `G` | zu dem Film gehen, auf den jemand zeigt |
 | `P` / `B` | wer ist im Laden / Wunschbrett |
@@ -45,7 +46,12 @@ Der Store startet im Vollbild, weil Chrome und Edge Tastenkürzel wie `Strg+W` n
 Seite abgeben. Das geht nur über `https://` oder `http://localhost`; bei `http://<IP>` und in
 anderen Browsern bitte mit `C` ducken.
 
-Auf dem Handy: Joystick links unten, ziehen zum Umsehen, tippen zum Nehmen.
+**Controller** (Xbox, PlayStation usw.): linker Stick laufen, rechter Stick umsehen, `A` nehmen und
+umdrehen, `B` ducken und zurück, `X` springen und Merkliste, `Y` Ladenplan, `LT` rennen, `RT` boxen,
+`LB`/`RB` winken und zeigen, Steuerkreuz für Plan, Merkliste, Leute und Wunschbrett, `Start` Hilfe.
+
+**Handy**: Daumen links auflegen zum Laufen (weit ziehen = rennen), rechts ziehen zum Umsehen,
+Hülle antippen oder den Knopf „Nehmen“ drücken.
 
 ### Welche Bibliotheken?
 

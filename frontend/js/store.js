@@ -606,6 +606,14 @@ export class Store {
     this.clerk.say(tip.text, 8);
     this.take(tip.item, null);
   }
+  punchClerk() {
+    const c = this.controls, g = this.clerk.group.position, dx = g.x - c.x, dz = g.z - c.z, d = Math.hypot(dx, dz);
+    if (d > 2.3 || (-Math.sin(c.yaw) * dx - Math.cos(c.yaw) * dz) / d < 0.6) return;
+    this.clerkHits = (this.clerkHits || 0) + 1;
+    this.clerk.hit(this.clerkHits % 5 === 0);
+    this.sound?.hit();
+    if (this.clerkHits % 5) this.clerk.say(['Aua! Ich ruf gleich den Chef!', 'He! Hier wird nicht geboxt!', 'Das gibt Hausverbot!', 'Noch einmal und du zahlst Leihgebühr!'][(this.clerkHits - 1) % 4], 3);
+  }
   updateClerk(now, dt) {
     const p = this.clerk, c = this.controls, g = p.group;
     const dx = c.x - g.position.x, dz = c.z - g.position.z, d = Math.hypot(dx, dz);
@@ -635,6 +643,53 @@ export class Store {
     a.hold(item);
   }
   peerGone(p) { this.people.get(p.id)?.dispose(); this.people.delete(p.id); }
+  // Wer steht in Reichweite vor der Faust?
+  punchTarget() {
+    const c = this.controls, fx = -Math.sin(c.yaw), fz = -Math.cos(c.yaw);
+    let best = null, dist = 1.9;
+    for (const [id, a] of this.people) {
+      const dx = a.group.position.x - c.x, dz = a.group.position.z - c.z, d = Math.hypot(dx, dz);
+      if (d < dist && (d < 0.4 || (dx * fx + dz * fz) / d > 0.55)) { best = id; dist = d; }
+    }
+    return best;
+  }
+  // Eigene Faeuste im Bild
+  swing() {
+    if (!this.fists) {
+      this.fists = [-1, 1].map((s) => {
+        const g = new THREE.Group();
+        const glove = new THREE.MeshLambertMaterial({ color: '#c8202c' });
+        const f = new THREE.Mesh(new THREE.SphereGeometry(0.075, 18, 14).scale(1, 0.9, 1.15), glove);
+        const thumb = new THREE.Mesh(new THREE.SphereGeometry(0.035, 12, 10), glove);
+        thumb.position.set(-s * 0.055, 0.03, -0.01);
+        const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.055, 0.1, 16).rotateX(Math.PI / 2), new THREE.MeshLambertMaterial({ color: '#f1f1f1' }));
+        cuff.position.z = 0.12;
+        g.add(f, thumb, cuff);
+        g.userData.side = s;
+        return g;
+      });
+      this.fistScene = new THREE.Scene();
+      this.fistScene.add(new THREE.HemisphereLight(0xffffff, 0x8890b0, 2.6), ...this.fists);
+      this.fistCam = new THREE.PerspectiveCamera(60, 1, 0.01, 5);
+    }
+    this.fistSide = 1 - (this.fistSide || 0);
+    this.fistAt = performance.now();
+  }
+  drawFists(now) {
+    const t = now - (this.fistAt || -1e4);
+    if (t > 900 || !this.fists || this.held) return;
+    const up = Math.min(1, (900 - t) / 250);
+    this.fists.forEach((f, i) => {
+      const s = f.userData.side, out = i === this.fistSide && t < 260 ? Math.sin((t / 260) * Math.PI) : 0;
+      f.position.set(s * (0.2 - out * 0.17), -0.22 - (1 - up) * 0.2 + out * 0.15, -0.5 - out * 0.4);
+    });
+    this.fistCam.aspect = this.camera.aspect;
+    this.fistCam.updateProjectionMatrix();
+    this.renderer.clearDepth();
+    this.renderer.render(this.fistScene, this.fistCam);
+  }
+  // Selbst getroffen: Bild wackelt, bei K.o. kippt die Sicht
+  struck(ko) { this.shakeAt = performance.now(); if (ko) this.setHover(null); }
   peerWave(p) { const a = this.people.get(p.id); if (a) a.waveUntil = performance.now() + 2600; }
   peerPoint(p, item) {
     const a = this.people.get(p.id);
@@ -896,11 +951,13 @@ export class Store {
       c.update(dt);
       const bob = calm ? 0 : Math.sin(c.walked * 4.6) * 0.014;
       this.camera.position.set(c.x, c.eye + c.lift + bob, c.z);
-      this.camera.rotation.set(c.pitch, c.yaw, 0);
+      const shake = calm ? 0 : Math.max(0, 1 - (now - (this.shakeAt || -1e4)) / 380);
+      const roll = c.floored ? Math.min(1, (3.2 - c.floored) * 4, c.floored * 2) : 0;
+      this.camera.rotation.set(c.pitch + Math.sin(now / 19) * shake * 0.05 + roll * 0.5, c.yaw + Math.sin(now / 23) * shake * 0.04, Math.sin(now / 27) * shake * 0.06 + roll * 0.9);
     }
     this.camera.updateMatrixWorld();
     if (!this.held && !this.tour) {
-      if (c.enabled && (c.locked || c.noLock)) {
+      if (c.enabled && !c.floored && (c.locked || c.noLock || c.pad)) {
         const h = this.cast(null);
         this.aimPoster = h && !h.bay ? h.item : null;
         this.aimAt(h, now, dt);
@@ -926,6 +983,7 @@ export class Store {
       this.renderer.clearDepth();
       this.renderer.render(this.hand, this.camera);
     }
+    this.drawFists(now);
     // Bei schwacher Grafik Aufloesung senken statt ruckeln
     this.slow = this.slow * 0.97 + (raw > 27 && raw < 400 ? 0.03 : 0);
     if (this.slow > 0.75 && this.scale > 0.75) { this.scale = Math.max(0.75, this.scale * 0.8); this.slow = 0; this.resize(); }
